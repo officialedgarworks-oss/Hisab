@@ -75,7 +75,7 @@ val PlusJakartaSansFontFamily: FontFamily = staticFontFamily(R.font.plus_jakarta
 val SpaceGroteskFontFamily: FontFamily = staticFontFamily(R.font.space_grotesk)
 val DmSansFontFamily: FontFamily = staticFontFamily(R.font.dm_sans)
 
-// Verified multi-weight fonts audited from github.com/realsillysyntax/Hisab
+// Verified multi-weight fonts audited from https://github.com/officialedgarworks-oss/Hisab
 val NotoSansBengaliFontFamily: FontFamily = FontFamily(
     Font(R.font.noto_sans_bengali, FontWeight.Normal, FontStyle.Normal),
     Font(R.font.noto_sans_bengali_medium, FontWeight.Medium, FontStyle.Normal),
@@ -106,7 +106,7 @@ val RedressedFontFamily: FontFamily = staticFontFamily(R.font.redressed)
 
 /**
  * Curated Font Library preserving PurnoPran (BN) + Playtime (EN) as default.
- * Includes verified SIL OFL 1.1 & Apache 2.0 fonts audited from github.com/realsillysyntax/Hisab
+ * Includes verified SIL OFL 1.1 & Apache 2.0 fonts audited from https://github.com/officialedgarworks-oss/Hisab
  * plus bundled Google Fonts. Unverified/legacy-ANSI files (Eraser, Lilly, Note_this, Scratch,
  * Caroni, Blokletters, ANSI V1/V2, PlaytimeWithHotToddies3D) are intentionally excluded.
  */
@@ -155,8 +155,8 @@ object HisabFontLibrary {
             scriptsSupported = "EN · BN · ০–৯ · ৳ · −",
             licenseLabel = "SIL OFL 1.1",
             licenseVerified = true,
-            licenseNoteEn = "Audited from github.com/realsillysyntax/Hisab. Real 4-weight Inter + 4-weight Noto Sans Bengali with native ৳ and − glyph coverage.",
-            licenseNoteBn = "github.com/realsillysyntax/Hisab থেকে যাচাইকৃত। আসল ৪টি ওয়েটসহ ৳ এবং − চিহ্নের সম্পূর্ণ সমর্থন রয়েছে।",
+            licenseNoteEn = "Audited from https://github.com/officialedgarworks-oss/Hisab. Real 4-weight Inter + 4-weight Noto Sans Bengali with native ৳ and − glyph coverage.",
+            licenseNoteBn = "https://github.com/officialedgarworks-oss/Hisab থেকে যাচাইকৃত। আসল ৪টি ওয়েটসহ ৳ এবং − চিহ্নের সম্পূর্ণ সমর্থন রয়েছে।",
             fallbackLabel = "Native Inter + Noto Sans Bengali",
             requiresRewardUnlock = true,
             sourceLabel = "GitHub Repo",
@@ -263,8 +263,8 @@ object HisabFontLibrary {
             scriptsSupported = "EN · BN · ০–৯ · ৳ · −",
             licenseLabel = "SIL OFL 1.1",
             licenseVerified = true,
-            licenseNoteEn = "Verified from github.com/realsillysyntax/Hisab under SIL OFL 1.1. Bengali falls back cleanly to Noto Sans Bengali.",
-            licenseNoteBn = "github.com/realsillysyntax/Hisab থেকে SIL OFL 1.1 যাচাইকৃত।",
+            licenseNoteEn = "Verified from https://github.com/officialedgarworks-oss/Hisab under SIL OFL 1.1. Bengali falls back cleanly to Noto Sans Bengali.",
+            licenseNoteBn = "https://github.com/officialedgarworks-oss/Hisab থেকে SIL OFL 1.1 যাচাইকৃত।",
             fallbackLabel = "Noto Sans Bengali + Inter",
             requiresRewardUnlock = true,
             sourceLabel = "GitHub Repo",
@@ -290,8 +290,8 @@ object HisabFontLibrary {
             scriptsSupported = "EN · BN · ০–৯ · ৳ · −",
             licenseLabel = "SIL OFL 1.1",
             licenseVerified = true,
-            licenseNoteEn = "Verified from github.com/realsillysyntax/Hisab (Kimberly Geswein · SIL OFL 1.1).",
-            licenseNoteBn = "github.com/realsillysyntax/Hisab থেকে SIL OFL 1.1 যাচাইকৃত।",
+            licenseNoteEn = "Verified from https://github.com/officialedgarworks-oss/Hisab (Kimberly Geswein · SIL OFL 1.1).",
+            licenseNoteBn = "https://github.com/officialedgarworks-oss/Hisab থেকে SIL OFL 1.1 যাচাইকৃত।",
             fallbackLabel = "Noto Sans Bengali + Inter",
             requiresRewardUnlock = true,
             sourceLabel = "GitHub Repo",
@@ -317,8 +317,8 @@ object HisabFontLibrary {
             scriptsSupported = "EN · BN · ০–৯ · ৳ · −",
             licenseLabel = "SIL OFL 1.1",
             licenseVerified = true,
-            licenseNoteEn = "Verified from github.com/realsillysyntax/Hisab under SIL OFL 1.1.",
-            licenseNoteBn = "github.com/realsillysyntax/Hisab থেকে SIL OFL 1.1 যাচাইকৃত।",
+            licenseNoteEn = "Verified from https://github.com/officialedgarworks-oss/Hisab under SIL OFL 1.1.",
+            licenseNoteBn = "https://github.com/officialedgarworks-oss/Hisab থেকে SIL OFL 1.1 যাচাইকৃত।",
             fallbackLabel = "Hind Siliguri + Inter",
             requiresRewardUnlock = true,
             sourceLabel = "GitHub Repo",
@@ -344,8 +344,8 @@ object HisabFontLibrary {
             scriptsSupported = "EN · BN · ০–৯ · ৳ · −",
             licenseLabel = "SIL OFL 1.1",
             licenseVerified = true,
-            licenseNoteEn = "Verified from github.com/realsillysyntax/Hisab under SIL OFL 1.1.",
-            licenseNoteBn = "github.com/realsillysyntax/Hisab থেকে SIL OFL 1.1 যাচাইকৃত।",
+            licenseNoteEn = "Verified from https://github.com/officialedgarworks-oss/Hisab under SIL OFL 1.1.",
+            licenseNoteBn = "https://github.com/officialedgarworks-oss/Hisab থেকে SIL OFL 1.1 যাচাইকৃত।",
             fallbackLabel = "Noto Sans Bengali + Inter",
             requiresRewardUnlock = true,
             sourceLabel = "GitHub Repo",
@@ -371,8 +371,8 @@ object HisabFontLibrary {
             scriptsSupported = "EN · BN · ০–৯ · ৳",
             licenseLabel = "SIL OFL 1.1",
             licenseVerified = true,
-            licenseNoteEn = "Verified from github.com/realsillysyntax/Hisab (Sorkin Type · SIL OFL 1.1).",
-            licenseNoteBn = "github.com/realsillysyntax/Hisab থেকে SIL OFL 1.1 যাচাইকৃত।",
+            licenseNoteEn = "Verified from https://github.com/officialedgarworks-oss/Hisab (Sorkin Type · SIL OFL 1.1).",
+            licenseNoteBn = "https://github.com/officialedgarworks-oss/Hisab থেকে SIL OFL 1.1 যাচাইকৃত।",
             fallbackLabel = "Hind Siliguri + Inter",
             requiresRewardUnlock = true,
             sourceLabel = "GitHub Repo",
@@ -398,8 +398,8 @@ object HisabFontLibrary {
             scriptsSupported = "EN · BN · ০–৯ · ৳ · −",
             licenseLabel = "Apache 2.0",
             licenseVerified = true,
-            licenseNoteEn = "Verified from github.com/realsillysyntax/Hisab under Apache License 2.0.",
-            licenseNoteBn = "github.com/realsillysyntax/Hisab থেকে Apache License 2.0 যাচাইকৃত।",
+            licenseNoteEn = "Verified from https://github.com/officialedgarworks-oss/Hisab under Apache License 2.0.",
+            licenseNoteBn = "https://github.com/officialedgarworks-oss/Hisab থেকে Apache License 2.0 যাচাইকৃত।",
             fallbackLabel = "Noto Sans Bengali + Inter",
             requiresRewardUnlock = true,
             sourceLabel = "GitHub Repo",
@@ -425,8 +425,8 @@ object HisabFontLibrary {
             scriptsSupported = "EN · BN · ০–৯ · ৳ · −",
             licenseLabel = "Apache 2.0",
             licenseVerified = true,
-            licenseNoteEn = "Verified from github.com/realsillysyntax/Hisab under Apache License 2.0.",
-            licenseNoteBn = "github.com/realsillysyntax/Hisab থেকে Apache License 2.0 যাচাইকৃত।",
+            licenseNoteEn = "Verified from https://github.com/officialedgarworks-oss/Hisab under Apache License 2.0.",
+            licenseNoteBn = "https://github.com/officialedgarworks-oss/Hisab থেকে Apache License 2.0 যাচাইকৃত।",
             fallbackLabel = "Noto Sans Bengali + Inter",
             requiresRewardUnlock = true,
             sourceLabel = "GitHub Repo",
