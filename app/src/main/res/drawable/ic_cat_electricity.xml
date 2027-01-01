@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Soft energy halo -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.22"
+        android:pathData="M12,3A9,9 0,1 1,12 21A9,9 0,1 1,12 3Z" />
+    <!-- Bold crisp lightning bolt -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.4,3.4C13.62,3.02 14.2,3.18 14.18,3.62L13.5,10.2H18.1C18.68,10.2 19.01,10.87 18.66,11.34L10.75,20.6C10.48,20.95 9.9,20.73 9.94,20.28L10.7,13.6H5.9C5.32,13.6 4.99,12.93 5.34,12.46L13.4,3.4Z" />
+</vector>

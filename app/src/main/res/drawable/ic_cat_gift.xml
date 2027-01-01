@@ -1,0 +1,35 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Box body fill -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.24"
+        android:pathData="M4.5,11H19.5V18.8C19.5,19.9 18.6,20.8 17.5,20.8H6.5C5.4,20.8 4.5,19.9 4.5,18.8V11Z" />
+    <!-- Lid fill -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.4"
+        android:pathData="M3.2,7.8H20.8C21.35,7.8 21.8,8.25 21.8,8.8V10.4C21.8,10.95 21.35,11.4 20.8,11.4H3.2C2.65,11.4 2.2,10.95 2.2,10.4V8.8C2.2,8.25 2.65,7.8 3.2,7.8Z" />
+    <!-- Box outline -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:pathData="M4.5,11.4V18.8C4.5,19.9 5.4,20.8 6.5,20.8H17.5C18.6,20.8 19.5,19.9 19.5,18.8V11.4" />
+    <!-- Vertical ribbon -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.75,7.8H13.25V20.8H10.75V7.8Z" />
+    <!-- Bow loops -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12,7.8C12,5.6 10.6,3.8 8.9,3.8C7.7,3.8 6.8,4.65 6.8,5.75C6.8,6.88 7.75,7.8 9,7.8H12ZM12,7.8C12,5.6 13.4,3.8 15.1,3.8C16.3,3.8 17.2,4.65 17.2,5.75C17.2,6.88 16.25,7.8 15,7.8H12Z" />
+</vector>

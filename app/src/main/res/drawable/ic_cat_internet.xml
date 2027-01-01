@@ -1,0 +1,36 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Signal aura -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.18"
+        android:pathData="M12,18.2L3.2,9.2C5.5,6.8 8.6,5.4 12,5.4C15.4,5.4 18.5,6.8 20.8,9.2L12,18.2Z" />
+    <!-- Outer wave -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round"
+        android:pathData="M3,9.1C5.4,6.7 8.55,5.3 12,5.3C15.45,5.3 18.6,6.7 21,9.1" />
+    <!-- Mid wave -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round"
+        android:pathData="M6.4,12.6C7.9,11.1 9.88,10.2 12,10.2C14.12,10.2 16.1,11.1 17.6,12.6" />
+    <!-- Inner wave -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round"
+        android:pathData="M9.6,15.8C10.25,15.15 11.1,14.8 12,14.8C12.9,14.8 13.75,15.15 14.4,15.8" />
+    <!-- Glowing center dot -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,17.4A1.8,1.8 0,1 1,12 21A1.8,1.8 0,1 1,12 17.4Z" />
+</vector>

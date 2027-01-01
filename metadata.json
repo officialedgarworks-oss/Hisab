@@ -1,0 +1,6 @@
+{
+  "name": "Hisab-হিসাব",
+  "description": "Bilingual personal finance manager with offline ledger, budgets, social splitting, and AI assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

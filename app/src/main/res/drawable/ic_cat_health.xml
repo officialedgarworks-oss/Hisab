@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Duotone rounded shield -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.24"
+        android:pathData="M12,3L5,5.8V11.8C5,16.1 8.05,19.75 12,21C15.95,19.75 19,16.1 19,11.8V5.8L12,3Z" />
+    <!-- Shield border -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:pathData="M12,3L5,5.8V11.8C5,16.1 8.05,19.75 12,21C15.95,19.75 19,16.1 19,11.8V5.8L12,3Z" />
+    <!-- Crisp rounded medical cross -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.75,8.2C10.75,7.65 11.2,7.2 11.75,7.2H12.25C12.8,7.2 13.25,7.65 13.25,8.2V10.75H15.8C16.35,10.75 16.8,11.2 16.8,11.75V12.25C16.8,12.8 16.35,13.25 15.8,13.25H13.25V15.8C13.25,16.35 12.8,16.8 12.25,16.8H11.75C11.2,16.8 10.75,16.35 10.75,15.8V13.25H8.2C7.65,13.25 7.2,12.8 7.2,12.25V11.75C7.2,11.2 7.65,10.75 8.2,10.75H10.75V8.2Z" />
+</vector>

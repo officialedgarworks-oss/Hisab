@@ -1,0 +1,35 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Soft duotone cloche/plate backdrop -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.22"
+        android:pathData="M4,15.5C4,11.08 7.58,7.5 12,7.5C16.42,7.5 20,11.08 20,15.5H4Z" />
+    <!-- Cloche top knob -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,4.5C11.17,4.5 10.5,5.17 10.5,6C10.5,6.83 11.17,7.5 12,7.5C12.83,7.5 13.5,6.83 13.5,6C13.5,5.17 12.83,4.5 12,4.5Z" />
+    <!-- Dome outline -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M4.2,15.5C4.2,11.2 7.69,7.7 12,7.7C16.31,7.7 19.8,11.2 19.8,15.5" />
+    <!-- Subtle shine arc -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeAlpha="0.7"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M8.1,11.6C8.8,10.6 9.8,9.9 10.9,9.6" />
+    <!-- Serving tray base -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M2.5,16.7C2.5,16.04 3.04,15.5 3.7,15.5H20.3C20.96,15.5 21.5,16.04 21.5,16.7V17.1C21.5,18.15 20.65,19 19.6,19H4.4C3.35,19 2.5,18.15 2.5,17.1V16.7Z" />
+</vector>

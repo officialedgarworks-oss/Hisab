@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Storefront base -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.22"
+        android:pathData="M5,10.5H19V18.8C19,19.9 18.1,20.8 17,20.8H7C5.9,20.8 5,19.9 5,18.8V10.5Z" />
+    <!-- Awning scallops -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4.6,4H19.4C20.2,4 20.85,4.55 21,5.32L21.5,8.2C21.65,9.55 20.6,10.7 19.25,10.7C18.25,10.7 17.38,10.08 17.05,9.18C16.72,10.08 15.85,10.7 14.85,10.7C13.8,10.7 12.9,10.02 12.6,9.08L12,9.08L11.4,9.08C11.1,10.02 10.2,10.7 9.15,10.7C8.15,10.7 7.28,10.08 6.95,9.18C6.62,10.08 5.75,10.7 4.75,10.7C3.4,10.7 2.35,9.55 2.5,8.2L3,5.32C3.15,4.55 3.8,4 4.6,4Z" />
+    <!-- Storefront walls -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M5,11V18.8C5,19.9 5.9,20.8 7,20.8H17C18.1,20.8 19,19.9 19,18.8V11" />
+    <!-- Door -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10,20.8V15.4C10,14.63 10.63,14 11.4,14H12.6C13.37,14 14,14.63 14,15.4V20.8H10Z" />
+</vector>
