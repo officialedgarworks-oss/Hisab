@@ -3,6 +3,14 @@ name: Build & Publish Hisab APK
 on:
   workflow_dispatch:
     inputs:
+      build_type:
+        description: "APK build type ('release' enables reCAPTCHA App Check for all users; requires keystore secrets)"
+        required: false
+        type: choice
+        default: "debug"
+        options:
+          - debug
+          - release
       version_name:
         description: "Display version for the APK & release (e.g. 1.0.0-beta)"
         required: true
@@ -207,6 +215,47 @@ jobs:
             echo "::warning::DEBUG_KEYSTORE_BASE64 not set; generated temporary debug keystore. Add your registered SHA-1 to Firebase Console for Google Sign-In."
           fi
 
+      - name: Configure release keystore
+        if: ${{ inputs.build_type == 'release' }}
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ]; then
+            echo "::error::Release build requires KEYSTORE_BASE64 and KEYSTORE_PASSWORD secrets (plus KEY_ALIAS and KEY_PASSWORD if different)."
+            exit 1
+          fi
+          RELEASE_KS="$RUNNER_TEMP/hisab-release.jks"
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RELEASE_KS"
+          chmod 600 "$RELEASE_KS"
+
+          EFF_KEY_ALIAS="${KEY_ALIAS:-upload}"
+          EFF_KEY_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+
+          if [ "$EFF_KEY_ALIAS" != "upload" ]; then
+            keytool -changealias \
+              -keystore "$RELEASE_KS" \
+              -storepass "$KEYSTORE_PASSWORD" \
+              -alias "$EFF_KEY_ALIAS" \
+              -destalias upload \
+              -keypass "$EFF_KEY_PASS"
+          else
+            keytool -list \
+              -keystore "$RELEASE_KS" \
+              -storepass "$KEYSTORE_PASSWORD" \
+              -alias upload >/dev/null
+          fi
+
+          {
+            echo "RELEASE_KS=$RELEASE_KS"
+          } >> "$GITHUB_ENV"
+          echo "Release keystore configured and verified (alias mapped to 'upload')."
+
       - name: Run unit & Robolectric tests
         if: ${{ inputs.run_tests }}
         shell: bash
@@ -214,16 +263,36 @@ jobs:
 
       - name: Build Android APK
         shell: bash
-        run: ./gradlew :app:assembleDebug --no-daemon
+        env:
+          BUILD_TYPE: ${{ inputs.build_type }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "$BUILD_TYPE" = "release" ]; then
+            export KEYSTORE_PATH="$RELEASE_KS"
+            export STORE_PASSWORD="$KEYSTORE_PASSWORD"
+            export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            ./gradlew :app:assembleRelease --no-daemon
+          else
+            ./gradlew :app:assembleDebug --no-daemon
+          fi
 
       - name: Verify APK & stage release assets
         shell: bash
         env:
+          BUILD_TYPE: ${{ inputs.build_type }}
           VERSION_NAME: ${{ inputs.version_name }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ "$BUILD_TYPE" = "release" ]; then
+            RAW_APK="app/build/outputs/apk/release/app-release.apk"
+            APP_CHECK_MODE="RecaptchaAppCheckProviderFactory (automatic for all devices)"
+          else
+            RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+            APP_CHECK_MODE="DebugAppCheckProviderFactory (requires debug token registered in Firebase Console)"
+          fi
           EXPECTED_APP_ID="com.zafa.hisab"
           test -s "$RAW_APK"
 
@@ -255,6 +324,7 @@ jobs:
               GOOGLE_STATUS="MATCHED in google-services.json"
             else
               GOOGLE_STATUS="MISMATCH — register signer SHA-1 in Firebase Console"
+              echo "::warning::APK signer SHA-1 '${CERT_SHA1}' is NOT registered in google-services.json for '${EXPECTED_APP_ID}'. Google Sign-In will fail until you add this SHA-1 in Firebase Console -> Project Settings -> Your apps -> ${EXPECTED_APP_ID}."
             fi
           fi
 
@@ -280,6 +350,8 @@ jobs:
             echo "## Hisab-হিসাব ($VERSION_NAME / $RELEASE_TAG)"
             echo ""
             echo "- **File:** \`$APK_NAME\` ($APK_MIB)"
+            echo "- **Build Type:** \`$BUILD_TYPE\`"
+            echo "- **App Check:** $APP_CHECK_MODE"
             echo "- **Application ID:** \`$ACTUAL_APP_ID\`"
             echo "- **Signer SHA-1:** \`${CERT_SHA1:-unknown}\`"
             echo "- **Signer SHA-256:** \`${CERT_SHA256:-unknown}\`"
@@ -338,7 +410,7 @@ jobs:
       - name: Clean up temporary keystore
         if: always()
         shell: bash
-        run: rm -f debug.keystore
+        run: rm -f debug.keystore "$RUNNER_TEMP/hisab-release.jks"
 
       - name: Clean up Firebase configuration
         if: always()

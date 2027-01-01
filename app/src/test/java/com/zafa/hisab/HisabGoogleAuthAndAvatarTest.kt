@@ -89,12 +89,22 @@ class HisabGoogleAuthAndAvatarTest {
             "Caller not whitelisted to call this API",
             "Signature mismatch for calling package",
             "App is misconfigured in developer console",
+            "[16] Account reauth failed.",
+            "Invalid certificate hash",
         ).forEach { errText ->
             val classifiedCancel = HisabAuthManager.classifySignInError(
                 GetCredentialCancellationException(errText),
+                signingSha1 = "AA:BB:CC:DD",
             )
             assertTrue("Expected SHA-1 guidance for '$errText', got: $classifiedCancel", classifiedCancel.contains("SHA-1", ignoreCase = true))
+            assertTrue("Expected APK SHA-1 value for '$errText', got: $classifiedCancel", classifiedCancel.contains("AA:BB:CC:DD"))
         }
+
+        val normalWithSha = HisabAuthManager.classifySignInError(
+            GetCredentialCancellationException("User dismissed"),
+            signingSha1 = "AA:BB:CC:DD",
+        )
+        assertFalse(normalWithSha.contains("SHA-1", ignoreCase = true))
     }
 
     @Test

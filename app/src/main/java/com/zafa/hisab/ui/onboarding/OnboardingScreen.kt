@@ -1,6 +1,9 @@
 package com.zafa.hisab.ui.onboarding
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -212,6 +216,7 @@ fun OnboardingScreen(
 
     var isSigningIn by remember { mutableStateOf(false) }
     var authError by rememberSaveable { mutableStateOf<String?>(null) }
+    var authMessageIsError by rememberSaveable { mutableStateOf(false) }
     var googleFinishTriggered by rememberSaveable { mutableStateOf(false) }
 
     val navigateBack: () -> Unit = {
@@ -489,12 +494,14 @@ fun OnboardingScreen(
                                 startingAccountForm = startingAccountForm,
                                 isSigningIn = isSigningIn,
                                 authError = authError,
+                                authMessageIsError = authMessageIsError,
                                 onThemeChange = onThemeChange,
                                 onAccountFormChange = { startingAccountForm = it },
                                 onGoogleSignInClick = { startArg ->
                                     if (isSigningIn || googleFinishTriggered) return@SignInFinishStep
                                     isSigningIn = true
                                     authError = null
+                                    authMessageIsError = false
                                     HisabAuthManager.launchGoogleSignIn(
                                         context = context,
                                         credentialManager = credentialManager,
@@ -510,10 +517,12 @@ fun OnboardingScreen(
                                         onAuthError = { err ->
                                             isSigningIn = false
                                             authError = err
+                                            authMessageIsError = true
                                         },
                                         onAuthCancelled = { msg ->
                                             isSigningIn = false
                                             authError = msg
+                                            authMessageIsError = false
                                         },
                                     )
                                 },
@@ -543,13 +552,19 @@ private fun SignInFinishStep(
     startingAccountForm: com.zafa.hisab.core.AccountFormState,
     isSigningIn: Boolean,
     authError: String?,
+    authMessageIsError: Boolean,
     onThemeChange: (ThemeMode) -> Unit,
     onAccountFormChange: (com.zafa.hisab.core.AccountFormState) -> Unit,
     onGoogleSignInClick: (String) -> Unit,
     onGuestClick: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val extra = LocalHisabExtraColors.current
     val pCfg = ExperienceProfileCatalog.configFor(selectedProfile)
+    val apkSha1 = remember(context, authError) {
+        if (authError != null) HisabAuthManager.getAppSigningSha1(context) else null
+    }
+    var sha1Copied by remember(apkSha1) { mutableStateOf(false) }
 
     fun resolveStartingAccountArgument(): String? {
         if (startingAccountForm.selectedType.isPreset) {
@@ -765,18 +780,62 @@ private fun SignInFinishStep(
         }
 
         authError?.let { msg ->
-            HisabText(
-                text = msg,
-                color = extra.expense,
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center,
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-            )
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HisabText(
+                    text = msg,
+                    color = if (authMessageIsError) extra.expense else extra.textSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!apkSha1.isNullOrBlank()) {
+                    Surface(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Hisab APK SHA-1", apkSha1))
+                            sha1Copied = true
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = extra.subtleSurface,
+                        border = BorderStroke(1.dp, extra.border),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("onboarding_copy_sha1_btn"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (sha1Copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                contentDescription = if (sha1Copied) "SHA-1 copied" else "Copy APK SHA-1 fingerprint",
+                                tint = if (sha1Copied) extra.income else extra.textSecondary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            HisabText(
+                                text = if (sha1Copied) {
+                                    "SHA-1 copied"
+                                } else {
+                                    "Copy APK SHA-1 (${apkSha1.take(11)}…)"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (sha1Copied) extra.income else extra.textSecondary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         val btnState = when {
             isSigningIn -> HisabButtonState.LOADING
-            authError != null -> HisabButtonState.ERROR
+            authMessageIsError -> HisabButtonState.ERROR
             else -> HisabButtonState.IDLE
         }
 

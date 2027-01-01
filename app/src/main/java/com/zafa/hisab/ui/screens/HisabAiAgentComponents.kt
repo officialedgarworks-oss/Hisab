@@ -6,16 +6,20 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,8 +49,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -77,7 +83,7 @@ internal fun AiBadgePill(
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = background,
-        border = BorderStroke(1.dp, ink.copy(alpha = 0.2f)),
+        border = BorderStroke(1.dp, ink.copy(alpha = 0.22f)),
         modifier = modifier,
     ) {
         HisabText(
@@ -87,8 +93,51 @@ internal fun AiBadgePill(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
         )
+    }
+}
+
+@Composable
+internal fun AiThinkingDots(modifier: Modifier = Modifier) {
+    val extra = LocalHisabExtraColors.current
+    val reduced = LocalReducedMotion.current
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (reduced) {
+            repeat(3) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(extra.primary.copy(alpha = 0.7f)),
+                )
+            }
+        } else {
+            val transition = rememberInfiniteTransition(label = "ai_thinking_dots")
+            repeat(3) { idx ->
+                val pulse by transition.animateFloat(
+                    initialValue = 0.35f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 560, delayMillis = idx * 140),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "ai_dot_$idx",
+                )
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .scale(0.8f + pulse * 0.25f)
+                        .alpha(pulse)
+                        .clip(CircleShape)
+                        .background(extra.primary),
+                )
+            }
+        }
     }
 }
 
@@ -120,7 +169,7 @@ internal fun AiHighlightsBlock(
             ) {
                 Box(
                     modifier = Modifier
-                        .padding(top = 6.dp)
+                        .padding(top = 7.dp)
                         .size(5.dp)
                         .clip(CircleShape)
                         .background(extra.primary),
@@ -209,6 +258,7 @@ internal fun AiActionConfirmationCard(
     onOpenManual: () -> Unit,
 ) {
     val extra = LocalHisabExtraColors.current
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
     val act = card.action
     val header = when (act) {
         is AiProposedAction.CreateTransaction -> strings.confirmActionTitleCreateTx
@@ -227,33 +277,41 @@ internal fun AiActionConfirmationCard(
 
     PremiumCard(
         contentPadding = 14.dp,
-        cornerRadius = 18.dp,
-        borderColor = statusColor.copy(alpha = 0.28f),
+        cornerRadius = 20.dp,
+        borderColor = statusColor.copy(alpha = 0.3f),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("ai_action_card_$messageId"),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Icon(
-                        imageVector = when (card.status) {
-                            AiActionStatus.SAVED -> Icons.Outlined.CheckCircle
-                            AiActionStatus.FAILED -> Icons.Outlined.ErrorOutline
-                            else -> Icons.Outlined.AutoAwesome
-                        },
-                        contentDescription = null,
-                        tint = statusColor,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(statusColor.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = when (card.status) {
+                                AiActionStatus.SAVED -> Icons.Outlined.CheckCircle
+                                AiActionStatus.FAILED -> Icons.Outlined.ErrorOutline
+                                else -> Icons.Outlined.AutoAwesome
+                            },
+                            contentDescription = null,
+                            tint = statusColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                     HisabText(
                         text = header,
                         style = MaterialTheme.typography.titleSmall,
@@ -275,10 +333,10 @@ internal fun AiActionConfirmationCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(extra.subtleSurface)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 when (act) {
                     is AiProposedAction.CreateTransaction -> {
@@ -349,8 +407,8 @@ internal fun AiActionConfirmationCard(
                             onClick = onConfirm,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = extra.primary,
-                                contentColor = Color.White,
+                                containerColor = extra.brandPrimary,
+                                contentColor = onPrimary,
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -360,7 +418,7 @@ internal fun AiActionConfirmationCard(
                             HisabText(
                                 text = strings.confirmAndSave,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color.White,
+                                color = onPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -472,6 +530,10 @@ private fun DetailRow(label: String, value: String, highlight: Boolean = false) 
     }
 }
 
+/**
+ * Compact floating voice dock that stays out of the way of chat history.
+ * Expands gracefully only when mic permission or system voice fallback is needed.
+ */
 @Composable
 internal fun AiVoiceModePanel(
     visible: Boolean,
@@ -486,14 +548,19 @@ internal fun AiVoiceModePanel(
     onEndVoice: () -> Unit,
 ) {
     val extra = LocalHisabExtraColors.current
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
     val reduced = LocalReducedMotion.current
-    AnimatedVisibility(visible = visible) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)) + expandVertically(tween(220)),
+        exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+    ) {
         val idlePulse = if (!reduced && voice.state == VoiceState.SPEAKING) {
             val infinite = rememberInfiniteTransition(label = "ai_voice_pulse")
             val pulse by infinite.animateFloat(
                 initialValue = 1f,
-                targetValue = 1.08f,
-                animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+                targetValue = 1.14f,
+                animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
                 label = "ai_voice_ring",
             )
             pulse
@@ -502,7 +569,7 @@ internal fun AiVoiceModePanel(
         }
         val ringScale = when {
             reduced -> 1f
-            voice.state == VoiceState.LISTENING -> 1f + voice.rmsNormalized * 0.25f
+            voice.state == VoiceState.LISTENING -> 1f + voice.rmsNormalized * 0.28f
             voice.state == VoiceState.SPEAKING -> idlePulse
             else -> 1f
         }
@@ -514,31 +581,109 @@ internal fun AiVoiceModePanel(
             voice.isMuted -> strings.voiceMuted
             else -> strings.voiceIdle
         }
+        val activeColor = if (voice.state == VoiceState.LISTENING) extra.expense else extra.brandPrimary
+        val glowColor = if (voice.state == VoiceState.LISTENING) extra.expenseSoft else extra.primarySoft
 
-        PremiumCard(
-            contentPadding = 16.dp,
-            cornerRadius = 22.dp,
-            borderColor = extra.primary.copy(alpha = 0.28f),
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = extra.elevated,
+            border = BorderStroke(
+                width = 1.dp,
+                brush = Brush.horizontalGradient(
+                    listOf(extra.primary.copy(alpha = 0.35f), extra.border),
+                ),
+            ),
+            tonalElevation = 3.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("ai_voice_panel"),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    HisabText(
-                        text = strings.voiceModeTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = extra.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Box(
+                        modifier = Modifier.size(52.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .scale(ringScale)
+                                .clip(CircleShape)
+                                .background(glowColor),
+                        )
+                        Surface(
+                            onClick = {
+                                when {
+                                    !hasMicPermission -> onRequestPermission()
+                                    voice.state == VoiceState.LISTENING -> onStopListening()
+                                    else -> onStartListening()
+                                }
+                            },
+                            shape = CircleShape,
+                            color = activeColor,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("ai_voice_mic_btn"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (voice.state == VoiceState.PROCESSING) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = onPrimary,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (voice.state == VoiceState.LISTENING) Icons.Outlined.Stop else Icons.Outlined.Mic,
+                                        contentDescription = if (voice.state == VoiceState.LISTENING) strings.voiceTapToStop else strings.voiceTapToSpeak,
+                                        tint = onPrimary,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        HisabText(
+                            text = stateLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = extra.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val detailLine = when {
+                            !hasMicPermission -> strings.voicePermissionBody
+                            !voice.errorMessage.isNullOrBlank() -> voice.errorMessage
+                            voice.partialTranscript.isNotBlank() -> "\"${voice.partialTranscript}\""
+                            else -> strings.voiceTapToSpeak
+                        }
+                        HisabText(
+                            text = detailLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                !voice.errorMessage.isNullOrBlank() -> extra.expense
+                                voice.partialTranscript.isNotBlank() -> extra.primary
+                                else -> extra.textSecondary
+                            },
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = onToggleMute,
@@ -548,6 +693,7 @@ internal fun AiVoiceModePanel(
                                 imageVector = if (voice.isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
                                 contentDescription = if (voice.isMuted) strings.voiceUnmuteLabel else strings.voiceMuteLabel,
                                 tint = if (voice.isMuted) extra.textSecondary else extra.primary,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                         IconButton(
@@ -558,106 +704,39 @@ internal fun AiVoiceModePanel(
                                 imageVector = Icons.Outlined.Close,
                                 contentDescription = strings.voiceEndSession,
                                 tint = extra.textSecondary,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
                 }
 
-                Box(contentAlignment = Alignment.Center) {
-                    Box(
-                        modifier = Modifier
-                            .size(84.dp)
-                            .scale(ringScale)
-                            .clip(CircleShape)
-                            .background(extra.primarySoft),
-                    )
-                    Surface(
-                        onClick = {
-                            when {
-                                !hasMicPermission -> onRequestPermission()
-                                voice.state == VoiceState.LISTENING -> onStopListening()
-                                else -> onStartListening()
-                            }
-                        },
-                        shape = CircleShape,
-                        color = if (voice.state == VoiceState.LISTENING) extra.expense else extra.primary,
-                        modifier = Modifier
-                            .size(64.dp)
-                            .testTag("ai_voice_mic_btn"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (voice.state == VoiceState.PROCESSING) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(26.dp),
-                                    strokeWidth = 2.5.dp,
-                                    color = Color.White,
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (voice.state == VoiceState.LISTENING) Icons.Outlined.Stop else Icons.Outlined.Mic,
-                                    contentDescription = if (voice.state == VoiceState.LISTENING) strings.voiceTapToStop else strings.voiceTapToSpeak,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(28.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                HisabText(
-                    text = stateLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = extra.textPrimary,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center,
-                )
-
                 if (!hasMicPermission) {
-                    HisabText(
-                        text = strings.voicePermissionBody,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extra.textSecondary,
-                        textAlign = TextAlign.Center,
-                    )
                     Button(
                         onClick = onRequestPermission,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = extra.primary, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = extra.brandPrimary,
+                            contentColor = onPrimary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         modifier = Modifier
+                            .align(Alignment.End)
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("ai_voice_permission_btn"),
                     ) {
-                        HisabText(strings.voicePermissionGrant, style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        HisabText(strings.voicePermissionGrant, style = MaterialTheme.typography.labelLarge, color = onPrimary)
                     }
-                } else {
-                    if (voice.partialTranscript.isNotBlank()) {
-                        HisabText(
-                            text = "\"${voice.partialTranscript}\"",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = extra.primary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (!voice.errorMessage.isNullOrBlank()) {
-                        HisabText(
-                            text = voice.errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = extra.expense,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    if (!voice.recognizerAvailable || voice.state == VoiceState.ERROR) {
-                        OutlinedButton(
-                            onClick = onLaunchSystemFallback,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("ai_voice_system_fallback_btn"),
-                        ) {
-                            HisabText(strings.voiceSystemFallback, style = MaterialTheme.typography.labelMedium, color = extra.primary)
-                        }
+                } else if (!voice.recognizerAvailable || voice.state == VoiceState.ERROR) {
+                    OutlinedButton(
+                        onClick = onLaunchSystemFallback,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, extra.border),
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("ai_voice_system_fallback_btn"),
+                    ) {
+                        HisabText(strings.voiceSystemFallback, style = MaterialTheme.typography.labelMedium, color = extra.primary)
                     }
                 }
             }

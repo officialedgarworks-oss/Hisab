@@ -3,8 +3,11 @@ package com.zafa.hisab.data.remote
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -103,7 +106,34 @@ object HisabAuthManager {
         lastCredentialPhotoUid = null
     }
 
-    private fun isOAuthConfigMismatchMessage(raw: String): Boolean =
+    /**
+     * Reads the installed APK's public signing certificate SHA-1 fingerprint
+     * (colon-separated uppercase hex). Safe to surface for OAuth troubleshooting.
+     */
+    fun getAppSigningSha1(context: Context): String? = runCatching {
+        val pm = context.packageManager
+        val pkgName = context.packageName
+        val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo
+            val sig = if (signingInfo?.hasMultipleSigners() == true) {
+                signingInfo.apkContentsSigners.firstOrNull()
+            } else {
+                signingInfo?.signingCertificateHistory?.firstOrNull()
+            }
+            sig?.toByteArray()
+        } else {
+            @Suppress("DEPRECATION")
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES)
+            @Suppress("DEPRECATION")
+            info.signatures?.firstOrNull()?.toByteArray()
+        }
+        val bytes = certBytes ?: return null
+        val digest = MessageDigest.getInstance("SHA-1").digest(bytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    }.getOrNull()
+
+    fun isOAuthConfigMismatchMessage(raw: String): Boolean =
         raw.contains("28444") ||
             raw.contains("28442") ||
             raw.contains("12500") ||
@@ -111,10 +141,19 @@ object HisabAuthManager {
             raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
             raw.contains("developer console", ignoreCase = true) ||
             raw.contains("misconfigured", ignoreCase = true) ||
+            raw.contains("client_misconfiguration", ignoreCase = true) ||
             raw.contains("not registered", ignoreCase = true) ||
+            raw.contains("unregistered", ignoreCase = true) ||
             raw.contains("signature", ignoreCase = true) ||
+            raw.contains("certificate", ignoreCase = true) ||
+            raw.contains("calling package", ignoreCase = true) ||
+            raw.contains("package name", ignoreCase = true) ||
             raw.contains("configuration", ignoreCase = true) ||
             raw.contains("not set up", ignoreCase = true) ||
+            raw.contains("not authorized", ignoreCase = true) ||
+            raw.contains("invalid_client", ignoreCase = true) ||
+            raw.contains("api_disabled", ignoreCase = true) ||
+            raw.contains("reauth", ignoreCase = true) ||
             raw.contains("whitelisted", ignoreCase = true) ||
             raw.contains("oauth", ignoreCase = true) ||
             raw.contains("fingerprint", ignoreCase = true) ||
@@ -123,16 +162,27 @@ object HisabAuthManager {
             raw.contains("sha-256", ignoreCase = true) ||
             raw.contains("sha256", ignoreCase = true)
 
+    fun isConfigMismatchError(error: Throwable): Boolean = when (error) {
+        is GetCredentialProviderConfigurationException -> true
+        is GetCredentialException -> isOAuthConfigMismatchMessage(error.message.orEmpty())
+        else -> false
+    }
+
+    private fun appendSha1Hint(base: String, signingSha1: String?): String =
+        if (!signingSha1.isNullOrBlank()) "$base (APK SHA-1: $signingSha1)" else base
+
     /**
      * Converts Credential Manager and Firebase Auth exceptions into clear, actionable messages
      * without leaking secrets or internal tokens.
      */
-    fun classifySignInError(error: Throwable): String = when (error) {
-        is GetCredentialCancellationException -> classifyCancellationMessage(error)
+    fun classifySignInError(error: Throwable, signingSha1: String? = null): String = when (error) {
+        is GetCredentialCancellationException -> classifyCancellationMessage(error, signingSha1)
         is NoCredentialException ->
             "No Google account found on this device. Add a Google account in Android Settings and try again."
-        is GetCredentialProviderConfigurationException ->
-            "Google Sign-In is not configured properly for this build. Check SHA-1/SHA-256 fingerprints and Google Play Services."
+        is GetCredentialProviderConfigurationException -> appendSha1Hint(
+            "Google Sign-In is not configured properly for this build. Check SHA-1/SHA-256 fingerprints and Google Play Services.",
+            signingSha1,
+        )
         is GoogleIdTokenParsingException ->
             "Unable to verify the Google sign-in token. Please try again."
         is FirebaseNetworkException ->
@@ -146,7 +196,10 @@ object HisabAuthManager {
         is GetCredentialException -> {
             val msg = error.message.orEmpty()
             if (isOAuthConfigMismatchMessage(msg)) {
-                "Google Sign-In configuration mismatch (DEVELOPER_ERROR). Ensure this build's SHA-1 fingerprint is registered in Firebase Console."
+                appendSha1Hint(
+                    "Google Sign-In configuration mismatch (DEVELOPER_ERROR). Ensure this build's SHA-1 fingerprint is registered in Firebase Console.",
+                    signingSha1,
+                )
             } else {
                 error.localizedMessage ?: "Google Sign-In failed"
             }
@@ -154,10 +207,16 @@ object HisabAuthManager {
         else -> error.localizedMessage ?: "Google Sign-In failed"
     }
 
-    fun classifyCancellationMessage(error: GetCredentialCancellationException): String {
+    fun classifyCancellationMessage(
+        error: GetCredentialCancellationException,
+        signingSha1: String? = null,
+    ): String {
         val raw = error.message.orEmpty()
         return if (isOAuthConfigMismatchMessage(raw)) {
-            "Google Sign-In was cancelled due to a configuration mismatch. Verify this build's SHA-1 fingerprint in Firebase Console."
+            appendSha1Hint(
+                "Google Sign-In was cancelled due to a configuration mismatch. Verify this build's SHA-1 fingerprint in Firebase Console.",
+                signingSha1,
+            )
         } else {
             "Google Sign-In was cancelled. Select a Google account to continue."
         }
@@ -356,19 +415,34 @@ object HisabAuthManager {
                     onAuthError("Unexpected credential type returned")
                 }
             } catch (e: GetCredentialCancellationException) {
-                Log.w("Auth", "Google Sign-In flow cancelled or dismissed (${e.type}): ${e.message}", e)
+                val sha1 = getAppSigningSha1(context)
+                Log.w(
+                    "Auth",
+                    "Google Sign-In flow cancelled or dismissed (${e.type}) pkg=${context.packageName} sha1=${sha1 ?: "unknown"}: ${e.message}",
+                    e,
+                )
                 if (Firebase.auth.currentUser == null) {
                     clearCredentialPhoto()
                 }
-                onAuthCancelled(classifyCancellationMessage(e))
+                val classified = classifyCancellationMessage(e, sha1)
+                if (isOAuthConfigMismatchMessage(e.message.orEmpty())) {
+                    onAuthError(classified)
+                } else {
+                    onAuthCancelled(classified)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("Auth", "Google Sign-In failed (${(e as? GetCredentialException)?.type ?: e.javaClass.simpleName})", e)
+                val sha1 = getAppSigningSha1(context)
+                Log.e(
+                    "Auth",
+                    "Google Sign-In failed (${(e as? GetCredentialException)?.type ?: e.javaClass.simpleName}) pkg=${context.packageName} sha1=${sha1 ?: "unknown"}",
+                    e,
+                )
                 if (Firebase.auth.currentUser == null) {
                     clearCredentialPhoto()
                 }
-                onAuthError(classifySignInError(e))
+                onAuthError(classifySignInError(e, sha1))
             }
         }
         job.invokeOnCompletion { interactiveSignInInFlight.set(false) }

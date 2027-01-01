@@ -13,8 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,12 +35,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,7 +65,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -78,11 +84,9 @@ import com.zafa.hisab.ui.ai.AiRole
 import com.zafa.hisab.ui.ai.HisabVoiceController
 import com.zafa.hisab.ui.ai.VoiceState
 import com.zafa.hisab.ui.components.HisabText
-import com.zafa.hisab.ui.components.PremiumCard
 import com.zafa.hisab.ui.theme.HisabSpacing
 import com.zafa.hisab.ui.theme.LocalHisabExtraColors
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HisabAiAgentScreen(
     state: HisabUiState,
@@ -100,6 +104,7 @@ fun HisabAiAgentScreen(
 
     val context = LocalContext.current
     val extra = LocalHisabExtraColors.current
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
     val lang = state.prefs.language
     val aiStrings = remember(lang) { aiAgentStringsFor(lang) }
     val session = state.aiAgentState
@@ -193,14 +198,12 @@ fun HisabAiAgentScreen(
         runCatching { systemVoiceFallbackLauncher.launch(intent) }
     }
 
-    // Start listening automatically when launched directly via the Home "Speak" button
     LaunchedEffect(initialVoiceMode) {
         if (initialVoiceMode) {
             startVoiceCapture()
         }
     }
 
-    // Mirror AI processing & speak fresh replies when Voice Mode is active
     LaunchedEffect(session.isProcessing) {
         if (session.isProcessing && voicePanelOpen) {
             voiceController.markProcessing()
@@ -227,14 +230,18 @@ fun HisabAiAgentScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(extra.background)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(extra.heroEnd.copy(alpha = if (extra.isDark) 0.55f else 0.0f), extra.background, extra.background),
+                ),
+            )
             .imePadding()
             .testTag("hisab_ai_screen"),
     ) {
-        // Top Header
+        // Refined Top Header
         Surface(
-            color = extra.surface,
-            border = BorderStroke(1.dp, extra.border),
+            color = extra.surface.copy(alpha = 0.96f),
+            border = BorderStroke(0.8.dp, extra.border),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -253,39 +260,76 @@ fun HisabAiAgentScreen(
                         tint = extra.textPrimary,
                     )
                 }
+
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(extra.primarySoft),
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(extra.brandPrimary, extra.secondary),
+                            ),
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.AutoAwesome,
                         contentDescription = null,
-                        tint = extra.primary,
+                        tint = onPrimary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
+
                 Spacer(Modifier.width(10.dp))
+
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        HisabText(
+                            text = aiStrings.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = extra.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = extra.primarySoft,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (voicePanelOpen) extra.income else extra.primary),
+                                )
+                                HisabText(
+                                    text = if (lang == AppLanguage.BN) "বাংলা · EN" else "EN · BN",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = extra.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                     HisabText(
-                        text = aiStrings.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = extra.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    HisabText(
-                        text = aiStrings.subtitle,
+                        text = if (session.isProcessing) aiStrings.thinkingStatus else aiStrings.subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = extra.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(
+
+                Surface(
                     onClick = {
                         if (voicePanelOpen) {
                             voiceController.cancelListening()
@@ -295,14 +339,22 @@ fun HisabAiAgentScreen(
                             startVoiceCapture()
                         }
                     },
-                    modifier = Modifier.testTag("ai_voice_mode_toggle"),
+                    shape = CircleShape,
+                    color = if (voicePanelOpen) extra.primarySoft else Color.Transparent,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("ai_voice_mode_toggle"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Mic,
-                        contentDescription = aiStrings.voiceModeTitle,
-                        tint = if (voicePanelOpen) extra.primary else extra.textSecondary,
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = aiStrings.voiceModeTitle,
+                            tint = if (voicePanelOpen) extra.primary else extra.textSecondary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
+
                 if (session.messages.isNotEmpty()) {
                     IconButton(
                         onClick = {
@@ -321,7 +373,7 @@ fun HisabAiAgentScreen(
             }
         }
 
-        // Scrollable conversation / empty state
+        // Scrollable Conversation or Redesigned Welcome State
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -336,101 +388,27 @@ fun HisabAiAgentScreen(
                     .testTag("ai_chat_list"),
                 contentPadding = PaddingValues(
                     horizontal = HisabSpacing.screenHorizontal,
-                    vertical = 14.dp,
+                    vertical = 16.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (session.messages.isEmpty()) {
                     item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(extra.primarySoft),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = aiStrings.title,
-                                    tint = extra.primary,
-                                    modifier = Modifier.size(30.dp),
-                                )
-                            }
-                            HisabText(
-                                text = aiStrings.emptyTitle,
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = extra.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                            )
-                            HisabText(
-                                text = aiStrings.emptySubtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = extra.textSecondary,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            HisabText(
-                                text = aiStrings.quickPromptsHeader,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = extra.textSecondary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 6.dp),
-                            )
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                aiStrings.quickPrompts.forEachIndexed { idx, prompt ->
-                                    Surface(
-                                        onClick = {
-                                            if (!session.isProcessing) onSendMessage(prompt, false)
-                                        },
-                                        enabled = !session.isProcessing,
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = extra.surface,
-                                        border = BorderStroke(1.dp, extra.border),
-                                        modifier = Modifier
-                                            .defaultMinSize(minHeight = 48.dp)
-                                            .testTag("ai_prompt_chip_$idx"),
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.CenterStart,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        ) {
-                                            HisabText(
-                                                text = prompt,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = extra.textPrimary,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            HisabText(
-                                text = aiStrings.privacyNote,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = extra.textSecondary,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
+                        AiWelcomeEmptyState(
+                            title = aiStrings.emptyTitle,
+                            subtitle = aiStrings.emptySubtitle,
+                            quickPromptsHeader = aiStrings.quickPromptsHeader,
+                            prompts = aiStrings.quickPrompts,
+                            privacyNote = aiStrings.privacyNote,
+                            enabled = !session.isProcessing,
+                            onPromptClick = { prompt -> onSendMessage(prompt, false) },
+                        )
                     }
                 } else {
                     items(session.messages, key = { it.id }) { msg ->
                         AiMessageBubble(
                             msg = msg,
+                            isBangla = lang == AppLanguage.BN,
                             strings = aiStrings,
                             useBanglaDigits = state.prefs.useBanglaDigits,
                             retryEnabled = !session.isProcessing,
@@ -445,27 +423,36 @@ fun HisabAiAgentScreen(
 
                 if (session.isProcessing) {
                     item {
-                        PremiumCard(
-                            contentPadding = 14.dp,
-                            cornerRadius = 18.dp,
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("ai_thinking_indicator"),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            AiAvatarBadge()
+                            Surface(
+                                shape = RoundedCornerShape(
+                                    topStart = 6.dp,
+                                    topEnd = 18.dp,
+                                    bottomStart = 18.dp,
+                                    bottomEnd = 18.dp,
+                                ),
+                                color = extra.surface,
+                                border = BorderStroke(1.dp, extra.border),
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = extra.primary,
-                                )
-                                HisabText(
-                                    text = aiStrings.thinkingStatus,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = extra.textSecondary,
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    AiThinkingDots()
+                                    HisabText(
+                                        text = aiStrings.thinkingStatus,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = extra.textSecondary,
+                                    )
+                                }
                             }
                         }
                     }
@@ -473,11 +460,13 @@ fun HisabAiAgentScreen(
             }
         }
 
-        // Voice Mode Overlay Panel
+        // Compact Floating Voice Dock (never crowds conversation)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = HisabSpacing.screenHorizontal, vertical = 6.dp),
+                .widthIn(max = 640.dp)
+                .align(Alignment.CenterHorizontally)
+                .padding(horizontal = HisabSpacing.screenHorizontal, vertical = if (voicePanelOpen) 6.dp else 0.dp),
         ) {
             AiVoiceModePanel(
                 visible = voicePanelOpen,
@@ -497,17 +486,18 @@ fun HisabAiAgentScreen(
             )
         }
 
-        // Bottom Composer + Manual Fallback Shortcut
+        // Unified Bottom Composer Bar
         Surface(
             color = extra.surface,
-            border = BorderStroke(1.dp, extra.border),
+            border = BorderStroke(0.8.dp, extra.border),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+                    .align(Alignment.CenterHorizontally)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -527,8 +517,8 @@ fun HisabAiAgentScreen(
                             )
                         },
                         singleLine = false,
-                        maxLines = 3,
-                        shape = RoundedCornerShape(18.dp),
+                        maxLines = 4,
+                        shape = RoundedCornerShape(24.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = extra.primary,
                             unfocusedBorderColor = extra.border,
@@ -585,7 +575,7 @@ fun HisabAiAgentScreen(
                         },
                         enabled = canSend,
                         shape = CircleShape,
-                        color = if (canSend) extra.primary else extra.subtleSurface,
+                        color = if (canSend) extra.brandPrimary else extra.subtleSurface,
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("ai_send_btn"),
@@ -594,7 +584,7 @@ fun HisabAiAgentScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.Send,
                                 contentDescription = aiStrings.sendLabel,
-                                tint = if (canSend) Color.White else extra.textSecondary,
+                                tint = if (canSend) onPrimary else extra.textSecondary,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -608,10 +598,18 @@ fun HisabAiAgentScreen(
                 ) {
                     TextButton(
                         onClick = onOpenManualEntry,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("ai_open_manual_entry_btn"),
                     ) {
+                        Icon(
+                            imageVector = Icons.Outlined.EditNote,
+                            contentDescription = null,
+                            tint = extra.textSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
                         HisabText(
                             text = aiStrings.manualEntryShortcut,
                             style = MaterialTheme.typography.labelMedium,
@@ -625,8 +623,209 @@ fun HisabAiAgentScreen(
 }
 
 @Composable
+private fun AiAvatarBadge(modifier: Modifier = Modifier) {
+    val extra = LocalHisabExtraColors.current
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    Box(
+        modifier = modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(listOf(extra.brandPrimary, extra.secondary)),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.AutoAwesome,
+            contentDescription = null,
+            tint = onPrimary,
+            modifier = Modifier.size(15.dp),
+        )
+    }
+}
+
+@Composable
+private fun AiWelcomeEmptyState(
+    title: String,
+    subtitle: String,
+    quickPromptsHeader: String,
+    prompts: List<String>,
+    privacyNote: String,
+    enabled: Boolean,
+    onPromptClick: (String) -> Unit,
+) {
+    val extra = LocalHisabExtraColors.current
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val promptIcons: List<ImageVector> = remember {
+        listOf(
+            Icons.Outlined.Restaurant,
+            Icons.Outlined.Insights,
+            Icons.Outlined.AccountBalanceWallet,
+            Icons.Outlined.Insights,
+            Icons.Outlined.Savings,
+            Icons.Outlined.CalendarMonth,
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp, bottom = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(84.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(extra.primarySoft, Color.Transparent),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        Brush.linearGradient(listOf(extra.brandPrimary, extra.secondary)),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = title,
+                    tint = onPrimary,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
+        ) {
+            HisabText(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = extra.textPrimary,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            HisabText(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = extra.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        HisabText(
+            text = quickPromptsHeader,
+            style = MaterialTheme.typography.labelMedium,
+            color = extra.textSecondary,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            prompts.take(6).chunked(2).forEachIndexed { rowIdx, pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pair.forEachIndexed { colIdx, prompt ->
+                        val idx = rowIdx * 2 + colIdx
+                        val icon = promptIcons[idx % promptIcons.size]
+                        Surface(
+                            onClick = { if (enabled) onPromptClick(prompt) },
+                            enabled = enabled,
+                            shape = RoundedCornerShape(16.dp),
+                            color = extra.surface,
+                            border = BorderStroke(1.dp, extra.border),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 68.dp)
+                                .testTag("ai_prompt_chip_$idx"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(extra.primarySoft),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = extra.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                HisabText(
+                                    text = prompt,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = extra.textPrimary,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    if (pair.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = extra.subtleSurface,
+            border = BorderStroke(0.8.dp, extra.border),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = extra.textSecondary,
+                    modifier = Modifier.size(13.dp),
+                )
+                HisabText(
+                    text = privacyNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extra.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AiMessageBubble(
     msg: AiChatMessage,
+    isBangla: Boolean,
     strings: com.zafa.hisab.i18n.AiAgentStrings,
     useBanglaDigits: Boolean,
     retryEnabled: Boolean,
@@ -637,6 +836,7 @@ private fun AiMessageBubble(
     onOpenManual: () -> Unit,
 ) {
     val extra = LocalHisabExtraColors.current
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
     when (msg.role) {
         AiRole.USER -> {
             Row(
@@ -644,8 +844,8 @@ private fun AiMessageBubble(
                 horizontalArrangement = Arrangement.End,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp),
-                    color = extra.primary,
+                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
+                    color = extra.brandPrimary,
                     modifier = Modifier.widthIn(max = 300.dp),
                 ) {
                     Row(
@@ -657,14 +857,14 @@ private fun AiMessageBubble(
                             Icon(
                                 imageVector = Icons.Outlined.Mic,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.85f),
+                                tint = onPrimary.copy(alpha = 0.85f),
                                 modifier = Modifier.size(14.dp),
                             )
                         }
                         HisabText(
                             text = msg.text,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White,
+                            color = onPrimary,
                         )
                     }
                 }
@@ -672,115 +872,170 @@ private fun AiMessageBubble(
         }
 
         AiRole.ASSISTANT -> {
-            Column(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                PremiumCard(
-                    contentPadding = 14.dp,
-                    cornerRadius = 18.dp,
-                    modifier = Modifier.fillMaxWidth(),
+                AiAvatarBadge(modifier = Modifier.padding(top = 2.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (msg.isFactGrounded || msg.isSuggestion || msg.needsClarification) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (msg.isFactGrounded) {
-                                    AiBadgePill(strings.factBadge, extra.income, extra.incomeSoft)
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
+                        color = extra.surface,
+                        border = BorderStroke(1.dp, extra.border),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (msg.isFactGrounded || msg.isSuggestion || msg.needsClarification) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (msg.isFactGrounded) {
+                                        AiBadgePill(strings.factBadge, extra.income, extra.incomeSoft)
+                                    }
+                                    if (msg.isSuggestion) {
+                                        AiBadgePill(strings.suggestionBadge, extra.warning, extra.warningSoft)
+                                    }
+                                    if (msg.needsClarification) {
+                                        AiBadgePill(strings.needsClarificationBadge, extra.primary, extra.primarySoft)
+                                    }
                                 }
-                                if (msg.isSuggestion) {
-                                    AiBadgePill(strings.suggestionBadge, extra.warning, extra.warningSoft)
-                                }
-                                if (msg.needsClarification) {
-                                    AiBadgePill(strings.needsClarificationBadge, extra.primary, extra.primarySoft)
+                            }
+
+                            HisabText(
+                                text = msg.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = extra.textPrimary,
+                            )
+
+                            AiHighlightsBlock(strings.highlightsTitle, msg.highlights)
+                            AiCategorySummaryBlock(strings.categoryBreakdownTitle, msg.categorySummary)
+
+                            if (!msg.modelUsed.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = extra.subtleSurface,
+                                ) {
+                                    HisabText(
+                                        text = "${strings.modelAttributionPrefix}: ${msg.modelUsed}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = extra.textSecondary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
                                 }
                             }
                         }
-
-                        HisabText(
-                            text = msg.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = extra.textPrimary,
-                        )
-
-                        AiHighlightsBlock(strings.highlightsTitle, msg.highlights)
-                        AiCategorySummaryBlock(strings.categoryBreakdownTitle, msg.categorySummary)
-
-                        if (!msg.modelUsed.isNullOrBlank()) {
-                            HisabText(
-                                text = "${strings.modelAttributionPrefix}: ${msg.modelUsed}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = extra.textSecondary,
-                            )
-                        }
                     }
-                }
 
-                msg.pendingAction?.let { card ->
-                    AiActionConfirmationCard(
-                        messageId = msg.id,
-                        card = card,
-                        strings = strings,
-                        useBanglaDigits = useBanglaDigits,
-                        onConfirm = onConfirm,
-                        onCancel = onCancel,
-                        onUndo = onUndo,
-                        onOpenManual = onOpenManual,
-                    )
+                    msg.pendingAction?.let { card ->
+                        AiActionConfirmationCard(
+                            messageId = msg.id,
+                            card = card,
+                            strings = strings,
+                            useBanglaDigits = useBanglaDigits,
+                            onConfirm = onConfirm,
+                            onCancel = onCancel,
+                            onUndo = onUndo,
+                            onOpenManual = onOpenManual,
+                        )
+                    }
                 }
             }
         }
 
         AiRole.ERROR -> {
-            PremiumCard(
-                contentPadding = 14.dp,
-                cornerRadius = 18.dp,
-                borderColor = extra.expense.copy(alpha = 0.35f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("ai_error_card_${msg.id}"),
+            val isAppCheck = msg.text.contains("App Check", ignoreCase = true)
+            val errTitle = when {
+                isAppCheck && isBangla -> "App Check যাচাই প্রয়োজন"
+                isAppCheck -> "App Check verification required"
+                isBangla -> "উত্তর পাওয়া যায়নি"
+                else -> "Couldn't reach Hisab AI"
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(extra.expenseSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = extra.expense,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(topStart = 6.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
+                    color = extra.surface,
+                    border = BorderStroke(1.dp, extra.expense.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ai_error_card_${msg.id}"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ErrorOutline,
-                            contentDescription = null,
-                            tint = extra.expense,
-                            modifier = Modifier.size(18.dp),
+                        HisabText(
+                            text = errTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = extra.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         HisabText(
                             text = msg.text,
                             style = MaterialTheme.typography.bodySmall,
-                            color = extra.expense,
-                            modifier = Modifier.weight(1f),
+                            color = extra.textSecondary,
                         )
-                    }
-                    if (!msg.retryQuery.isNullOrBlank()) {
-                        TextButton(
-                            onClick = onRetry,
-                            enabled = retryEnabled,
-                            modifier = Modifier
-                                .align(Alignment.End)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("ai_retry_btn_${msg.id}"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = strings.retryLabel,
-                                tint = if (retryEnabled) extra.primary else extra.textSecondary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            HisabText(
-                                text = strings.retryLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (retryEnabled) extra.primary else extra.textSecondary,
-                            )
+                        if (!msg.retryQuery.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                Surface(
+                                    onClick = onRetry,
+                                    enabled = retryEnabled,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (retryEnabled) extra.primarySoft else extra.subtleSurface,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("ai_retry_btn_${msg.id}"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Refresh,
+                                            contentDescription = strings.retryLabel,
+                                            tint = if (retryEnabled) extra.primary else extra.textSecondary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        HisabText(
+                                            text = strings.retryLabel,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (retryEnabled) extra.primary else extra.textSecondary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
