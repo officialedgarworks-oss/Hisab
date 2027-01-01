@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0D281B">
+  <meta name="description" content="Hisab-হিসাব by ZaFa — A calm, bilingual personal finance tracker and financial journal for Android. Offline-first ledger, budgets, social splitting, PDF reports, and AI insights.">
+  <meta property="og:title" content="Hisab-হিসাব by ZaFa — Make every Taka count">
+  <meta property="og:description" content="Bilingual Bangla & English personal finance app for Android. Download the latest APK directly from GitHub Releases.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://officialedgarworks-oss.github.io/Hisab/">
+  <title>Hisab-হিসাব — Make every Taka count</title>
+  <link rel="icon" type="image/webp" href="assets/hisab-icon-round.webp">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Hind+Siliguri:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="#top" aria-label="Hisab home">
+        <img src="assets/hisab-icon-round.webp" alt="Hisab app icon" width="38" height="38">
+        <span class="brand-text">Hisab<span class="brand-bn">-হিসাব</span></span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#features"><span data-en>Features</span><span data-bn>ফিচার</span></a>
+        <a href="#modes"><span data-en>Modes</span><span data-bn>মোড</span></a>
+        <a href="#download"><span data-en>Download</span><span data-bn>ডাউনলোড</span></a>
+        <a href="#privacy"><span data-en>Privacy</span><span data-bn>নিরাপত্তা</span></a>
+      </nav>
+      <div class="nav-actions">
+        <button class="lang-btn" id="langToggle" type="button" aria-label="Switch language">বাংলা</button>
+        <a class="btn btn-sm btn-accent" href="#download">
+          <span data-en>Get APK</span><span data-bn>APK নিন</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow">
+            <span class="dot" aria-hidden="true"></span>
+            <span data-en>Android App · By ZaFa</span>
+            <span data-bn>Android অ্যাপ · ZaFa</span>
+          </div>
+          <h1>
+            <span data-en>Every Taka,<br><em>thoughtfully</em> tracked.</span>
+            <span data-bn>প্রতিটি টাকার হিসাব,<br><em>সুন্দর</em> ও পরিষ্কার।</span>
+          </h1>
+          <p class="lead">
+            <span data-en>Hisab-হিসাব is your offline-first personal finance journal in Bangla and English—crafted for daily spending, budgets, savings goals, shared bills, and calm clarity.</span>
+            <span data-bn>দৈনন্দিন খরচ, বাজেট, সঞ্চয়ের লক্ষ্য, বন্ধুবান্ধবের সাথে বিল ভাগাভাগি আর শান্ত আর্থিক হিসাবের জন্য বাংলা ও ইংরেজিতে তৈরি আপনার ব্যক্তিগত ডিজিটাল জার্নাল।</span>
+          </p>
+
+          <div class="cta-row">
+            <a class="btn btn-lg btn-accent" id="heroDownloadBtn" href="https://github.com/officialedgarworks-oss/Hisab/releases" target="_blank" rel="noopener">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span id="heroDownloadLabel" data-en>Download Android APK</span>
+              <span id="heroDownloadLabelBn" data-bn>Android APK ডাউনলোড</span>
+            </a>
+            <a class="btn btn-lg btn-ghost" href="#features">
+              <span data-en>Explore features</span><span data-bn>ফিচার দেখুন</span>
+            </a>
+          </div>
+
+          <div class="release-meta" id="releaseMeta" aria-live="polite">
+            <span class="meta-pill" id="releaseVersionBadge">
+              <span data-en>Checking latest GitHub Release…</span>
+              <span data-bn>সর্বশেষ রিলিজ যাচাই হচ্ছে…</span>
+            </span>
+            <span class="meta-note">Android 7.0+ · <code>com.zafa.hisab</code></span>
+          </div>
+        </div>
+
+        <div class="hero-showcase" aria-label="Interactive Hisab experience mode preview">
+          <div class="phone-frame">
+            <div class="phone-notch" aria-hidden="true"></div>
+            <div class="phone-screen">
+              <div class="phone-top">
+                <div class="phone-brand">
+                  <img src="assets/hisab-icon-round.webp" alt="" width="24" height="24">
+                  <span>Hisab-হিসাব</span>
+                </div>
+                <span class="mode-tag" id="previewModeBadge">Personal</span>
+              </div>
+
+              <div class="balance-card">
+                <div class="balance-label" id="previewCardLabel">Net Balance · Monthly</div>
+                <div class="balance-amount" id="previewBalance">৳ 24,850</div>
+                <div class="balance-stats">
+                  <div class="stat-box">
+                    <span class="stat-k" id="previewInLabel">Income</span>
+                    <span class="stat-v up" id="previewIn">+৳ 42,000</span>
+                  </div>
+                  <div class="stat-box">
+                    <span class="stat-k" id="previewOutLabel">Spent</span>
+                    <span class="stat-v down" id="previewOut">−৳ 17,150</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="preview-list" id="previewItems"></div>
+
+              <div class="preview-tabs" role="tablist" aria-label="Switch preview mode">
+                <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-mode="personal">
+                  <span data-en>Personal</span><span data-bn>ব্যক্তিগত</span>
+                </button>
+                <button class="tab-btn" type="button" role="tab" aria-selected="false" data-mode="student">
+                  <span data-en>Student</span><span data-bn>শিক্ষার্থী</span>
+                </button>
+                <button class="tab-btn" type="button" role="tab" aria-selected="false" data-mode="professional">
+                  <span data-en>Pro</span><span data-bn>পেশাদার</span>
+                </button>
+              </div>
+              <div class="preview-caption">
+                <span data-en>Interactive UI preview</span>
+                <span data-bn>ইন্টারেক্টিভ প্রিভিউ</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="trust-strip" aria-label="Highlights">
+      <div class="container trust-grid">
+        <div class="trust-item"><strong>100% Offline-First</strong><span><span data-en>Local Room ledger works anywhere</span><span data-bn>ইন্টারনেট ছাড়াই সম্পূর্ণ হিসাব</span></span></div>
+        <div class="trust-item"><strong>বাংলা &amp; English</strong><span><span data-en>Natural bilingual UI &amp; PDF exports</span><span data-bn>সম্পূর্ণ বাংলা ও ইংরেজি অভিজ্ঞতা</span></span></div>
+        <div class="trust-item"><strong>3 tailored modes</strong><span><span data-en>Personal · Student · Professional</span><span data-bn>ব্যক্তিগত · শিক্ষার্থী · পেশাদার</span></span></div>
+        <div class="trust-item"><strong>Open CI Builds</strong><span><span data-en>SHA-256 verified APKs on GitHub</span><span data-bn>SHA-256 যাচাইকৃত APK রিলিজ</span></span></div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head">
+          <div class="kicker"><span data-en>BUILT FOR REAL LIFE</span><span data-bn>প্রতিদিনের জীবনের জন্য</span></div>
+          <h2><span data-en>Everything you need to feel clear about money.</span><span data-bn>টাকার হিসাব পরিষ্কার রাখতে যা যা প্রয়োজন।</span></h2>
+          <p><span data-en>Thoughtfully crafted tools that stay fast, calm, and private—whether you track a quick tea expense or split a monthly apartment bill.</span><span data-bn>চায়ের বিল হোক বা মেস ও বাসাভাড়া—সবকিছু সহজে, দ্রুত ও নিরাপদে গুছিয়ে রাখুন।</span></p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="card">
+            <div class="ico" aria-hidden="true">৳</div>
+            <h3><span data-en>Offline-first Ledger</span><span data-bn>অফলাইন লেজার</span></h3>
+            <p><span data-en>Log income, expenses, and transfers instantly with zero waiting. Your data lives locally and stays fast without an internet connection.</span><span data-bn>আয়, খরচ ও ট্রান্সফার সঙ্গে সঙ্গে নোট করুন। ইন্টারনেট ছাড়াই সব হিসাব দ্রুত কাজ করে।</span></p>
+          </article>
+          <article class="card">
+            <div class="ico" aria-hidden="true">◎</div>
+            <h3><span data-en>Budgets, Goals &amp; Debts</span><span data-bn>বাজেট, লক্ষ্য ও ধার</span></h3>
+            <p><span data-en>Set monthly category limits, follow savings milestones, and track who owes whom with clear visual progress bars.</span><span data-bn>মাসিক বাজেট, সঞ্চয়ের লক্ষ্য এবং দেনা-পাওনার পরিষ্কার হিসাব রাখুন এক জায়গায়।</span></p>
+          </article>
+          <article class="card">
+            <div class="ico" aria-hidden="true">◫</div>
+            <h3><span data-en>Accounts &amp; Wallets</span><span data-bn>অ্যাকাউন্ট ও ওয়ালেট</span></h3>
+            <p><span data-en>Keep cash, bank accounts, bKash, Nagad, and cards neatly separated while viewing your unified net balance.</span><span data-bn>নগদ, ব্যাংক, বিকাশ, নগদ ও কার্ড আলাদাভাবে পরিচালনা করুন এবং মোট ব্যালেন্স দেখুন।</span></p>
+          </article>
+          <article class="card">
+            <div class="ico" aria-hidden="true">⇄</div>
+            <h3><span data-en>Social Split &amp; Reminders</span><span data-bn>গ্রুপ স্প্লিট ও রিমাইন্ডার</span></h3>
+            <p><span data-en>Split meals, trips, and hostel bills with friends, sync via Google Sign-In, and send gentle payment reminders.</span><span data-bn>বন্ধুদের সাথে খাবার, ট্যুর ও বাসাভাড়া ভাগ করুন এবং সহজে রিমাইন্ডার পাঠান।</span></p>
+          </article>
+          <article class="card">
+            <div class="ico" aria-hidden="true">✦</div>
+            <h3><span data-en>AI Financial Assistant</span><span data-bn>AI আর্থিক সহকারী</span></h3>
+            <p><span data-en>Ask natural questions about your spending patterns and get practical bilingual budget insights powered by Firebase AI Logic.</span><span data-bn>নিজের খরচ সম্পর্কে বাংলা বা ইংরেজিতে প্রশ্ন করুন এবং স্মার্ট বাজেট পরামর্শ পান।</span></p>
+          </article>
+          <article class="card">
+            <div class="ico" aria-hidden="true">⤓</div>
+            <h3><span data-en>Bilingual A4 PDF Reports</span><span data-bn>বাংলা-ইংরেজি PDF রিপোর্ট</span></h3>
+            <p><span data-en>Generate crisp monthly A4 summary reports directly on your device and share them cleanly whenever you need.</span><span data-bn>মাসিক আয়-ব্যয়ের পরিষ্কার A4 PDF রিপোর্ট তৈরি ও শেয়ার করুন সরাসরি ফোন থেকে।</span></p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="modes">
+      <div class="container">
+        <div class="section-head">
+          <div class="kicker"><span data-en>THREE EXPERIENCE MODES</span><span data-bn>তিনটি অভিজ্ঞতা মোড</span></div>
+          <h2><span data-en>Adapts to how you live and earn.</span><span data-bn>আপনার জীবনধারা অনুযায়ী সাজানো।</span></h2>
+        </div>
+        <div class="modes-grid">
+          <article class="mode-card">
+            <div class="mode-pill"><span data-en>Mode 01</span><span data-bn>মোড ০১</span></div>
+            <h3><span data-en>Personal Journal</span><span data-bn>ব্যক্তিগত জার্নাল</span></h3>
+            <p><span data-en>Warm, uncluttered tracking for everyday household expenses, groceries, gifts, and family savings goals.</span><span data-bn>দৈনন্দিন খরচ, বাজার, উপহার ও পারিবারিক সঞ্চয়ের জন্য সহজ ও স্বচ্ছন্দ হিসাব।</span></p>
+          </article>
+          <article class="mode-card">
+            <div class="mode-pill"><span data-en>Mode 02</span><span data-bn>মোড ০২</span></div>
+            <h3><span data-en>Student Life</span><span data-bn>শিক্ষার্থী মোড</span></h3>
+            <p><span data-en>Built for pocket money, mess/hostel rent splits, transport passes, tuition dues, and semester savings.</span><span data-bn>পকেটমানি, মেস/হোস্টেল বিল, যাতায়াত, টিউশন ও সেমিস্টার সঞ্চয়ের জন্য উপযুক্ত।</span></p>
+          </article>
+          <article class="mode-card">
+            <div class="mode-pill"><span data-en>Mode 03</span><span data-bn>মোড ০৩</span></div>
+            <h3><span data-en>Professional</span><span data-bn>পেশাদার মোড</span></h3>
+            <p><span data-en>Clear monthly cash flow, recurring bills, multi-wallet analytics, PDF reports, and disciplined budget targets.</span><span data-bn>মাসিক ক্যাশ-ফ্লো, রিকারিং বিল, ওয়ালেট বিশ্লেষণ, PDF রিপোর্ট ও বাজেট পরিকল্পনা।</span></p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="download">
+      <div class="container">
+        <div class="download-band">
+          <div class="download-left">
+            <img class="download-icon" src="assets/hisab-icon.webp" alt="Hisab-হিসাব launcher icon" width="76" height="76">
+            <div class="kicker light"><span data-en>DIRECT ANDROID DOWNLOAD</span><span data-bn>সরাসরি Android ডাউনলোড</span></div>
+            <h2><span data-en>Download Hisab-হিসাব APK</span><span data-bn>Hisab-হিসাব APK ডাউনলোড করুন</span></h2>
+            <p id="downloadSubtitle">
+              <span data-en>Get the latest verified Android build published from this repository's GitHub Actions workflow.</span>
+              <span data-bn>GitHub Actions থেকে তৈরি ও যাচাইকৃত সর্বশেষ Android APK সরাসরি ডাউনলোড করুন।</span>
+            </p>
+            <div class="download-actions">
+              <a class="btn btn-lg btn-accent" id="mainDownloadBtn" href="https://github.com/officialedgarworks-oss/Hisab/releases" target="_blank" rel="noopener">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                <span id="mainDownloadLabel" data-en>Open GitHub Releases</span>
+                <span id="mainDownloadLabelBn" data-bn>GitHub Releases খুলুন</span>
+              </a>
+              <a class="btn btn-lg btn-outline-light" id="checksumLink" href="https://github.com/officialedgarworks-oss/Hisab/actions" target="_blank" rel="noopener">
+                <span id="checksumLabel" data-en>View Build Workflows</span>
+                <span id="checksumLabelBn" data-bn>বিল্ড ওয়ার্কফ্লো দেখুন</span>
+              </a>
+            </div>
+            <div class="download-meta-line" id="downloadMetaLine">
+              <span>Package: <code>com.zafa.hisab</code></span>
+              <span>Min SDK: <code>API 24 (Android 7.0+)</code></span>
+              <span id="apkSizeSlot"></span>
+            </div>
+          </div>
+
+          <div class="install-steps">
+            <h3><span data-en>Quick Install Guide</span><span data-bn>সহজ ইনস্টল গাইড</span></h3>
+            <ol>
+              <li>
+                <span class="step-num">1</span>
+                <div>
+                  <strong data-en>Download the APK</strong><strong data-bn>APK ডাউনলোড করুন</strong>
+                  <p data-en>Tap the download button above to grab the latest release file.</p>
+                  <p data-bn>উপরের ডাউনলোড বাটনে ট্যাপ করে সর্বশেষ APK ফাইল নামান।</p>
+                </div>
+              </li>
+              <li>
+                <span class="step-num">2</span>
+                <div>
+                  <strong data-en>Allow browser install</strong><strong data-bn>ব্রাউজার থেকে অনুমতি দিন</strong>
+                  <p data-en>If Android prompts, enable "Install unknown apps" for your browser once.</p>
+                  <p data-bn>Android অনুমতি চাইলে আপনার ব্রাউজারের জন্য ইনস্টল চালু করুন।</p>
+                </div>
+              </li>
+              <li>
+                <span class="step-num">3</span>
+                <div>
+                  <strong data-en>Start tracking immediately</strong><strong data-bn>হিসাব শুরু করুন</strong>
+                  <p data-en>Use offline right away or sign in with Google for cloud backup and splits.</p>
+                  <p data-bn>সরাসরি অফলাইনে ব্যবহার করুন অথবা ব্যাকআপের জন্য Google Sign-In করুন।</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="privacy">
+      <div class="container privacy-grid">
+        <div>
+          <div class="kicker"><span data-en>SECURITY &amp; PRIVACY</span><span data-bn>নিরাপত্তা ও গোপনীয়তা</span></div>
+          <h2><span data-en>Your money stays yours.</span><span data-bn>আপনার হিসাব থাকবে আপনারই কাছে।</span></h2>
+          <p class="privacy-lead">
+            <span data-en>Designed from the ground up with local-first storage, zero-trust Firestore &amp; Storage security rules, PIN/biometric app lock, and Firebase App Check protection.</span>
+            <span data-bn>অফলাইন লোকাল স্টোরেজ, নিরাপদ Firestore ও Storage রুলস, PIN ও বায়োমেট্রিক লক এবং App Check সুরক্ষায় নির্মিত।</span>
+          </p>
+        </div>
+        <div class="privacy-cards">
+          <div class="mini-card">
+            <strong>PIN &amp; Biometric Lock</strong>
+            <span><span data-en>Protect balances from prying eyes on shared devices.</span><span data-bn>আপনার হিসাব নিরাপদ রাখুন PIN বা ফিঙ্গারপ্রিন্ট লকে।</span></span>
+          </div>
+          <div class="mini-card">
+            <strong>Google Sign-In Only</strong>
+            <span><span data-en>Credential Manager auth with strict per-user access rules.</span><span data-bn>নিরাপদ Google Sign-In এবং ব্যক্তিগত ডেটা অ্যাক্সেস রুলস।</span></span>
+          </div>
+          <div class="mini-card">
+            <strong>Custom Fonts &amp; Themes</strong>
+            <span><span data-en>SIL OFL &amp; Apache 2.0 licensed fonts with Bangla glyph perfection.</span><span data-bn>যাচাইকৃত ও লাইসেন্সপ্রাপ্ত বাংলা এবং ইংরেজি ফন্ট সংগ্রহ।</span></span>
+          </div>
+          <div class="mini-card">
+            <strong>Transparent Builds</strong>
+            <span><span data-en>Public source and SHA-256 verified APK outputs on GitHub.</span><span data-bn>উন্মুক্ত সোর্স কোড ও SHA-256 যাচাইকৃত বিল্ড।</span></span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/hisab-icon-round.webp" alt="Hisab icon" width="32" height="32">
+        <div>
+          <strong>Hisab-হিসাব</strong>
+          <div class="footer-copy">© <span id="year"></span> ZaFa · <code>com.zafa.hisab</code></div>
+        </div>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/officialedgarworks-oss/Hisab" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/officialedgarworks-oss/Hisab/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/officialedgarworks-oss/Hisab/actions" target="_blank" rel="noopener">Actions</a>
+        <a href="https://github.com/officialedgarworks-oss/Hisab/issues" target="_blank" rel="noopener">Support</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

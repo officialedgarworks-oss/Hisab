@@ -8,6 +8,7 @@ Bilingual (Bangla & English) personal finance manager and digital financial jour
 - **Developer / Brand:** ZaFa
 - **Android `applicationId` / `namespace`:** `com.zafa.hisab`
 - **Repository:** https://github.com/officialedgarworks-oss/Hisab
+- **Website:** https://officialedgarworks-oss.github.io/Hisab/
 
 ## Key Features
 
@@ -29,8 +30,10 @@ Place your Firebase `google-services.json` (for `com.zafa.hisab`) at `app/google
 
 ## CI/CD Workflows
 
-- **Android Debug APK** (`.github/workflows/android-debug.yml`) — manual trigger; requires `GOOGLE_SERVICES_JSON_BASE64` (and optional `DEBUG_KEYSTORE_BASE64`).
-- **Android Production Release** (`.github/workflows/android-release.yml`) — manual trigger; requires `GOOGLE_SERVICES_JSON_BASE64`, `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`.
+- **Build & Publish Hisab APK** (`.github/workflows/build-and-publish-apk.yml`) — manual trigger; builds & verifies the APK (`com.zafa.hisab`), uploads it as a downloadable Actions artifact, and optionally publishes it with `SHA256SUMS.txt` to GitHub Releases so the website's **Download APK** button links directly to the latest file.
+- **Deploy Hisab Website to GitHub Pages** (`.github/workflows/pages.yml`) — automatically deploys `./website` to GitHub Pages on pushes to `main`.
+- **Android Debug APK** (`.github/workflows/android-debug.yml`) — manual debug CI check requiring `GOOGLE_SERVICES_JSON_BASE64`.
+- **Android Production Release** (`.github/workflows/android-release.yml`) — manual signed release APK + AAB workflow requiring `GOOGLE_SERVICES_JSON_BASE64`, `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`.
 
 ## Licensing
 
