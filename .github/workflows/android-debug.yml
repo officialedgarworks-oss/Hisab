@@ -28,7 +28,7 @@ jobs:
           set -euo pipefail
 
           CONFIG_FILE="app/google-services.json"
-          EXPECTED_APP_ID="com.edgarworks.hisab"
+          EXPECTED_APP_ID="com.zafa.hisab"
 
           if [ -z "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
             echo "::error::Missing or empty GitHub Actions secret GOOGLE_SERVICES_JSON_BASE64."
@@ -148,7 +148,7 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not set; generated a temporary debug.keystore. Google Sign-In will fail unless this run's SHA-1 is registered in Firebase Console for com.edgarworks.hisab."
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not set; generated a temporary debug.keystore. Google Sign-In will fail unless this run's SHA-1 is registered in Firebase Console for com.zafa.hisab."
           else
             echo "Using existing debug.keystore."
           fi
@@ -168,7 +168,7 @@ jobs:
 
           APK_FILE="app/build/outputs/apk/debug/app-debug.apk"
           CONFIG_FILE="app/google-services.json"
-          EXPECTED_APP_ID="com.edgarworks.hisab"
+          EXPECTED_APP_ID="com.zafa.hisab"
 
           if [ ! -s "$APK_FILE" ]; then
             echo "::error::Expected Debug APK missing or empty: $APK_FILE"

@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Hardened Firebase Storage security rules for Hisab (com.edgarworks.hisab)
+// Hardened Firebase Storage security rules for Hisab (com.zafa.hisab)
 // Default deny everything outside explicitly scoped user avatar paths.
 service firebase.storage {
   match /b/{bucket}/o {
