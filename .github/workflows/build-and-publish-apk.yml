@@ -63,7 +63,7 @@ jobs:
           fi
           echo "Inputs validated: version=$VERSION_NAME tag=$RELEASE_TAG"
 
-      - name: Decode Firebase config (if secret configured)
+      - name: Decode and validate Firebase configuration
         shell: bash
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
@@ -73,13 +73,16 @@ jobs:
           EXPECTED_APP_ID="com.zafa.hisab"
 
           if [ -z "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
-            echo "::warning::GOOGLE_SERVICES_JSON_BASE64 secret is not set. Building APK without Firebase Google Sign-In config; add the secret for full cloud features."
-            echo "FIREBASE_CONFIG_PRESENT=false" >> "$GITHUB_ENV"
-            exit 0
+            echo "::error::Missing GitHub Actions secret GOOGLE_SERVICES_JSON_BASE64. In Firebase Console (project gen-lang-client-0555807068), download google-services.json for com.zafa.hisab, Base64-encode it, and save it under Repo Settings -> Secrets and variables -> Actions -> GOOGLE_SERVICES_JSON_BASE64."
+            exit 1
           fi
 
           umask 077
-          printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > "$CONFIG_FILE"
+          if ! printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > "$CONFIG_FILE" 2>/dev/null; then
+            rm -f "$CONFIG_FILE"
+            echo "::error::Failed to Base64-decode GOOGLE_SERVICES_JSON_BASE64."
+            exit 1
+          fi
           chmod 600 "$CONFIG_FILE"
 
           if ! jq -e --arg pkg "$EXPECTED_APP_ID" '
@@ -90,11 +93,22 @@ jobs:
             exit 1
           fi
 
+          if ! jq -e --arg pkg "$EXPECTED_APP_ID" '
+            any(
+              .client[]? | select(.client_info.android_client_info.package_name == $pkg) | .oauth_client[]?;
+              .client_type == 3 and ((.client_id // "") | type == "string" and length > 0)
+            )
+          ' "$CONFIG_FILE" >/dev/null 2>&1; then
+            rm -f "$CONFIG_FILE"
+            echo "::error::google-services.json client '$EXPECTED_APP_ID' is missing Web OAuth client (client_type == 3)."
+            exit 1
+          fi
+
           echo "FIREBASE_CONFIG_PRESENT=true" >> "$GITHUB_ENV"
           echo "Validated Firebase configuration for '$EXPECTED_APP_ID'."
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"

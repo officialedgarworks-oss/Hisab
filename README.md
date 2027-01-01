@@ -30,10 +30,21 @@ Place your Firebase `google-services.json` (for `com.zafa.hisab`) at `app/google
 
 ## CI/CD Workflows
 
-- **Build & Publish Hisab APK** (`.github/workflows/build-and-publish-apk.yml`) — manual trigger; builds & verifies the APK (`com.zafa.hisab`), uploads it as a downloadable Actions artifact, and optionally publishes it with `SHA256SUMS.txt` to GitHub Releases so the website's **Download APK** button links directly to the latest file.
+- **Build & Publish Hisab APK** (`.github/workflows/build-and-publish-apk.yml`) — manual trigger; runs tests, builds & verifies `com.zafa.hisab`, uploads the APK as a downloadable Actions artifact, and publishes `Hisab-<version>.apk` + `SHA256SUMS.txt` to **GitHub Releases** (automatically powering the website's **Download APK** button).
+  - Required GitHub secret: `GOOGLE_SERVICES_JSON_BASE64` (Base64-encoded `google-services.json` from Firebase Console for `com.zafa.hisab`).
+  - Optional GitHub secret: `DEBUG_KEYSTORE_BASE64` (for consistent debug SHA-1 signing matching Firebase Google Sign-In).
 - **Deploy Hisab Website to GitHub Pages** (`.github/workflows/pages.yml`) — automatically deploys `./website` to GitHub Pages on pushes to `main`.
-- **Android Debug APK** (`.github/workflows/android-debug.yml`) — manual debug CI check requiring `GOOGLE_SERVICES_JSON_BASE64`.
-- **Android Production Release** (`.github/workflows/android-release.yml`) — manual signed release APK + AAB workflow requiring `GOOGLE_SERVICES_JSON_BASE64`, `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`.
+
+To encode your downloaded `google-services.json` for GitHub Secrets:
+
+```bash
+# macOS / Linux
+base64 -w 0 google-services.json   # Linux
+base64 -i google-services.json     # macOS
+
+# Windows PowerShell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("google-services.json"))
+```
 
 ## Licensing
 
