@@ -6,6 +6,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import io.github.jan.supabase.auth.CodeVerifierCache
 import io.github.jan.supabase.auth.SessionManager
 import io.github.jan.supabase.auth.user.UserSession
 import kotlinx.coroutines.Dispatchers
@@ -25,19 +26,22 @@ private const val ENC_PREFS_NAME = "hisab_supabase_auth_enc"
 private const val LEGACY_PREFS_NAME = "hisab_supabase_auth"
 private const val KEY_SESSION_CIPHERTEXT = "session_ciphertext_v1"
 private const val KEY_SESSION_IV = "session_iv_v1"
+private const val KEY_PKCE_CIPHERTEXT = "pkce_ciphertext_v1"
+private const val KEY_PKCE_IV = "pkce_iv_v1"
 private const val TRANSFORMATION = "AES/GCM/NoPadding"
 private const val GCM_TAG_BITS = 128
 
 /**
- * Hardware-backed Android Keystore AES-256-GCM implementation of Supabase Auth's [SessionManager].
+ * Hardware-backed Android Keystore AES-256-GCM implementation of Supabase Auth's [SessionManager]
+ * and [CodeVerifierCache].
  *
- * - On real Android devices, the serialized [UserSession] is encrypted with an AES-256-GCM key
- *   stored inside `AndroidKeyStore` before writing to private app preferences (no plaintext tokens on disk).
- * - On JVM/Robolectric test environments where `AndroidKeyStore` is unavailable, sessions stay in
- *   process memory rather than silently falling back to plaintext disk storage.
+ * - On real Android devices, the serialized [UserSession] and PKCE code verifier are encrypted with an
+ *   AES-256-GCM key stored inside `AndroidKeyStore` before writing to private app preferences.
+ * - On JVM/Robolectric test environments where `AndroidKeyStore` is unavailable, values stay in
+ *   process memory rather than falling back to plaintext disk storage or AndroidX Startup `Settings`.
  * - On initialization, any legacy plaintext `hisab_supabase_auth` preferences are wiped cleanly.
  */
-class EncryptedSessionStore(context: Context) : SessionManager {
+class EncryptedSessionStore(context: Context) : SessionManager, CodeVerifierCache {
 
     private val appContext = context.applicationContext ?: context
     private val prefs: SharedPreferences =
@@ -50,6 +54,9 @@ class EncryptedSessionStore(context: Context) : SessionManager {
     // Used exclusively when AndroidKeyStore is absent (e.g., Robolectric / local JVM unit tests).
     @Volatile
     private var inMemoryFallback: String? = null
+
+    @Volatile
+    private var inMemoryCodeVerifier: String? = null
 
     private val keyStoreAvailable: Boolean = runCatching {
         KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
@@ -153,10 +160,60 @@ class EncryptedSessionStore(context: Context) : SessionManager {
         }
     }
 
+    override suspend fun saveCodeVerifier(codeVerifier: String) {
+        withContext(Dispatchers.IO) {
+            if (!keyStoreAvailable) {
+                inMemoryCodeVerifier = codeVerifier
+                return@withContext
+            }
+            runCatching {
+                val (ivB64, cipherB64) = encryptText(codeVerifier)
+                prefs.edit()
+                    .putString(KEY_PKCE_IV, ivB64)
+                    .putString(KEY_PKCE_CIPHERTEXT, cipherB64)
+                    .apply()
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to encrypt PKCE verifier; clearing stored copy (${err.javaClass.simpleName})")
+                clearCodeVerifierDisk()
+            }
+        }
+    }
+
+    override suspend fun loadCodeVerifier(): String? = withContext(Dispatchers.IO) {
+        if (!keyStoreAvailable) {
+            return@withContext inMemoryCodeVerifier
+        }
+        val ivB64 = prefs.getString(KEY_PKCE_IV, null)
+        val cipherB64 = prefs.getString(KEY_PKCE_CIPHERTEXT, null)
+        if (ivB64.isNullOrBlank() || cipherB64.isNullOrBlank()) {
+            return@withContext null
+        }
+        runCatching { decryptText(ivB64, cipherB64) }
+            .onFailure { err ->
+                Log.w(TAG, "Unable to decrypt PKCE verifier; clearing (${err.javaClass.simpleName})")
+                clearCodeVerifierDisk()
+            }
+            .getOrNull()
+    }
+
+    override suspend fun deleteCodeVerifier() {
+        withContext(Dispatchers.IO) {
+            inMemoryCodeVerifier = null
+            clearCodeVerifierDisk()
+        }
+    }
+
     private fun clearDisk() {
         prefs.edit()
             .remove(KEY_SESSION_IV)
             .remove(KEY_SESSION_CIPHERTEXT)
+            .apply()
+    }
+
+    private fun clearCodeVerifierDisk() {
+        prefs.edit()
+            .remove(KEY_PKCE_IV)
+            .remove(KEY_PKCE_CIPHERTEXT)
             .apply()
     }
 

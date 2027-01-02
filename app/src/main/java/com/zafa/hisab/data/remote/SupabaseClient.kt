@@ -147,6 +147,7 @@ object SupabaseClient {
             httpEngine = OkHttp.create()
             install(Auth) {
                 sessionManager = sessionStore
+                codeVerifierCache = sessionStore
                 autoLoadFromStorage = true
                 autoSaveToStorage = true
                 alwaysAutoRefresh = true

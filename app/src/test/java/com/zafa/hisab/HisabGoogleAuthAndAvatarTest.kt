@@ -502,4 +502,18 @@ class HisabGoogleAuthAndAvatarTest {
         assertTrue(bad.isFailure)
         assertTrue(bad.exceptionOrNull() is IllegalStateException)
     }
+
+    @Test
+    fun encryptedSessionStoreHandlesCodeVerifierCacheAndClientInitWithoutDefaultSettings() = kotlinx.coroutines.runBlocking {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = com.zafa.hisab.data.remote.EncryptedSessionStore(ctx)
+        assertNull(store.loadCodeVerifier())
+        store.saveCodeVerifier("pkce_verifier_123")
+        assertEquals("pkce_verifier_123", store.loadCodeVerifier())
+        store.deleteCodeVerifier()
+        assertNull(store.loadCodeVerifier())
+
+        // Must never throw IllegalStateException from multiplatform-settings SettingsInitializer
+        SupabaseClient.init(ctx)
+    }
 }
