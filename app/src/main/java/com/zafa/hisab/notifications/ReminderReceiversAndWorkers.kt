@@ -9,9 +9,8 @@ import com.zafa.hisab.data.local.HisabDatabase
 import com.zafa.hisab.data.local.NotificationItemEntity
 import com.zafa.hisab.data.local.PreferencesRepository
 import com.zafa.hisab.data.remote.FriendReminderRepository
+import com.zafa.hisab.data.remote.SupabaseClient
 import com.zafa.hisab.i18n.AppLanguage
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -67,7 +66,7 @@ class ReminderBootReceiver : BroadcastReceiver() {
 
 /**
  * Persistent background worker that evaluates upcoming bills, debts, goals, budgets, monthly cycle closing,
- * and pulls pending friend reminders from Firestore when signed in. Deduplicates every item via Room unique dedupeKey.
+ * and pulls pending friend reminders from Supabase when signed in. Deduplicates every item via Room unique dedupeKey.
  */
 class SmartReminderWorker(
     appContext: Context,
@@ -113,8 +112,9 @@ class SmartReminderWorker(
                 }
             }
 
-            // Pull unread friend reminders from Firestore when signed in (privacy-safe fallback when app closed/offline)
-            val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+            // Pull unread friend reminders from Supabase when signed in (privacy-safe fallback when app closed/offline)
+            SupabaseClient.init(ctx)
+            val uid = SupabaseClient.currentUser?.uid
             if (!uid.isNullOrBlank() && prefs.notifyFriendRemindersEnabled) {
                 val mutedUids = dao.getAllMutedFriendsOnce().map { it.senderUid }.toSet()
                 val remote = FriendReminderRepository(ctx)

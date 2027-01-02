@@ -14,14 +14,27 @@ Bilingual (Bangla & English) personal finance manager and digital financial jour
 
 - Offline-first ledger, accounts/wallets, budgets, savings goals, and debt tracking (Room database)
 - Bilingual English & Bangla UI with customizable fonts and themes
-- Google Sign-In (Credential Manager), Firebase Firestore sync, social splitting, and reminders
-- Firebase Storage profile photo upload, App Check protection, and Firebase AI Logic assistant
+- Supabase Auth Kotlin SDK (Native Google Sign-In via Credential Manager + ID Token, plus Email/Password)
+- Hardware-backed Android Keystore AES-256-GCM encrypted session storage
+- Supabase Postgres cloud sync, social splitting, friend reminders, and Storage avatars
+- Hisab AI & Budget AI powered through a server-side Supabase Edge Function (`supabase/functions/hisab-ai`)
 - Monthly A4 bilingual PDF report export & sharing
-- Biometric / PIN lock, notifications, and optional rewarded unlocks
+- Biometric / PIN lock, local reminders, and optional rewarded unlocks
+
+## Supabase Setup
+
+1. **Create tables & RLS policies:** Open **Supabase Dashboard → SQL Editor → New query**, paste `supabase/schema.sql`, and run it.
+2. **Configure Auth providers:**
+   - Enable **Email** under **Authentication → Providers**.
+   - Enable **Google** under **Authentication → Providers** using your Google OAuth **Web Application** Client ID & Client Secret (and configure an **Android** OAuth Client in Google Cloud matching package `com.zafa.hisab` and your APK's SHA-1 fingerprint).
+3. **Deploy Hisab AI Edge Function:**
+   ```bash
+   supabase secrets set GEMINI_API_KEY=your_gemini_api_key
+   supabase functions deploy hisab-ai
+   ```
+4. **Configure app credentials:** Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `GOOGLE_WEB_CLIENT_ID` (your **Web** OAuth Client ID, never the Android ID or Client Secret) in AI Studio **Secrets** (for preview builds) and in **GitHub Repository → Settings → Secrets and variables → Actions** (for APK releases).
 
 ## Build & Test
-
-Place your Firebase `google-services.json` (for `com.zafa.hisab`) at `app/google-services.json`, then run:
 
 ```bash
 ./gradlew :app:testDebugUnitTest
@@ -30,21 +43,8 @@ Place your Firebase `google-services.json` (for `com.zafa.hisab`) at `app/google
 
 ## CI/CD Workflows
 
-- **Build & Publish Hisab APK** (`.github/workflows/build-and-publish-apk.yml`) — manual trigger; runs tests, builds & verifies `com.zafa.hisab`, uploads the APK as a downloadable Actions artifact, and publishes `Hisab-<version>.apk` + `SHA256SUMS.txt` to **GitHub Releases** (automatically powering the website's **Download APK** button).
-  - Required GitHub secret: `GOOGLE_SERVICES_JSON_BASE64` (Base64-encoded `google-services.json` from Firebase Console for `com.zafa.hisab`).
-  - Optional GitHub secret: `DEBUG_KEYSTORE_BASE64` (for consistent debug SHA-1 signing matching Firebase Google Sign-In).
+- **Build & Publish Hisab APK** (`.github/workflows/build-and-publish-apk.yml`) — manual trigger; injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `GOOGLE_WEB_CLIENT_ID` into `.env`, runs tests, builds & verifies `com.zafa.hisab`, uploads the APK artifact, and publishes `Hisab-<version>.apk` + `SHA256SUMS.txt` to **GitHub Releases**.
 - **Deploy Hisab Website to GitHub Pages** (`.github/workflows/pages.yml`) — automatically deploys `./website` to GitHub Pages on pushes to `main`.
-
-To encode your downloaded `google-services.json` for GitHub Secrets:
-
-```bash
-# macOS / Linux
-base64 -w 0 google-services.json   # Linux
-base64 -i google-services.json     # macOS
-
-# Windows PowerShell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("google-services.json"))
-```
 
 ## Licensing
 

@@ -32,9 +32,11 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,10 +45,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -256,16 +264,20 @@ internal fun AiActionConfirmationCard(
     onCancel: () -> Unit,
     onUndo: () -> Unit,
     onOpenManual: () -> Unit,
+    onEdit: ((AiProposedAction) -> Unit)? = null,
 ) {
     val extra = LocalHisabExtraColors.current
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     val act = card.action
+    var showEditDialog by remember(messageId) { mutableStateOf(false) }
     val header = when (act) {
         is AiProposedAction.CreateTransaction -> strings.confirmActionTitleCreateTx
         is AiProposedAction.EditTransaction -> strings.confirmActionTitleEditTx
+        is AiProposedAction.CreateDebt -> strings.confirmActionTitleCreateDebt
         is AiProposedAction.CreateBudget -> strings.confirmActionTitleCreateBudget
         is AiProposedAction.AdjustBudget -> strings.confirmActionTitleAdjustBudget
         is AiProposedAction.CreateGoal -> strings.confirmActionTitleCreateGoal
+        is AiProposedAction.ContributeSavingsGoal -> strings.confirmActionTitleContributeGoal
         is AiProposedAction.CreateBill -> strings.confirmActionTitleCreateBill
     }
     val statusColor = when (card.status) {
@@ -357,6 +369,23 @@ internal fun AiActionConfirmationCard(
                         DetailRow(strings.fieldAccount, accText)
                         DetailRow(strings.fieldDate, act.dateDisplay)
                     }
+                    is AiProposedAction.CreateDebt -> {
+                        val isLent = act.direction == "LENT"
+                        DetailRow(strings.fieldPerson, act.personName)
+                        DetailRow(
+                            strings.fieldType,
+                            if (isLent) strings.debtDirectionLent else strings.debtDirectionBorrowed,
+                        )
+                        DetailRow(
+                            strings.fieldAmount,
+                            MoneyMath.formatMoney(act.amountMinor, act.currency, useBanglaDigits),
+                            highlight = true,
+                        )
+                        if (act.dueDateMillis != null && act.dateDisplay.isNotBlank()) {
+                            DetailRow(strings.fieldDate, act.dateDisplay)
+                        }
+                        if (act.notes.isNotBlank()) DetailRow(strings.fieldNote, act.notes)
+                    }
                     is AiProposedAction.CreateBudget -> {
                         DetailRow(strings.fieldNote, act.name)
                         DetailRow(strings.fieldAmount, MoneyMath.formatMoney(act.amountMinor, act.currency, useBanglaDigits), highlight = true)
@@ -376,6 +405,12 @@ internal fun AiActionConfirmationCard(
                             DetailRow(strings.fieldSaved, MoneyMath.formatMoney(act.savedMinor, act.currency, useBanglaDigits))
                         }
                         DetailRow(strings.fieldDate, act.dateDisplay)
+                    }
+                    is AiProposedAction.ContributeSavingsGoal -> {
+                        DetailRow(strings.fieldNote, act.goalTitle)
+                        DetailRow(strings.fieldSaved, MoneyMath.formatMoney(act.currentSavedMinor, act.currency, useBanglaDigits))
+                        DetailRow(strings.fieldAmount, "+${MoneyMath.formatMoney(act.addAmountMinor, act.currency, useBanglaDigits)}", highlight = true)
+                        DetailRow(strings.fieldTarget, MoneyMath.formatMoney(act.targetMinor, act.currency, useBanglaDigits))
                     }
                     is AiProposedAction.CreateBill -> {
                         DetailRow(strings.fieldNote, act.title)
@@ -439,19 +474,47 @@ internal fun AiActionConfirmationCard(
                             )
                         }
                     }
-                    if (act is AiProposedAction.CreateTransaction) {
-                        TextButton(
-                            onClick = onOpenManual,
-                            modifier = Modifier
-                                .align(Alignment.End)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("ai_manual_shortcut_$messageId"),
+                    if (onEdit != null || act is AiProposedAction.CreateTransaction) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            HisabText(
-                                text = strings.editManuallyLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = extra.primary,
-                            )
+                            if (onEdit != null) {
+                                TextButton(
+                                    onClick = { showEditDialog = true },
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("ai_edit_btn_$messageId"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = strings.editActionLabel,
+                                        tint = extra.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    HisabText(
+                                        text = strings.editActionLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = extra.primary,
+                                    )
+                                }
+                            }
+                            if (act is AiProposedAction.CreateTransaction) {
+                                TextButton(
+                                    onClick = onOpenManual,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("ai_manual_shortcut_$messageId"),
+                                ) {
+                                    HisabText(
+                                        text = strings.editManuallyLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = extra.textSecondary,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -502,6 +565,214 @@ internal fun AiActionConfirmationCard(
             }
         }
     }
+
+    if (showEditDialog && onEdit != null) {
+        AiActionEditDialog(
+            action = act,
+            strings = strings,
+            onDismiss = { showEditDialog = false },
+            onSave = { updated ->
+                onEdit(updated)
+                showEditDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun AiActionEditDialog(
+    action: AiProposedAction,
+    strings: AiAgentStrings,
+    onDismiss: () -> Unit,
+    onSave: (AiProposedAction) -> Unit,
+) {
+    val extra = LocalHisabExtraColors.current
+    val initialMinor = when (action) {
+        is AiProposedAction.CreateTransaction -> action.amountMinor
+        is AiProposedAction.EditTransaction -> action.amountMinor
+        is AiProposedAction.CreateDebt -> action.amountMinor
+        is AiProposedAction.CreateBudget -> action.amountMinor
+        is AiProposedAction.AdjustBudget -> action.newLimitMinor
+        is AiProposedAction.CreateGoal -> action.targetMinor
+        is AiProposedAction.ContributeSavingsGoal -> action.addAmountMinor
+        is AiProposedAction.CreateBill -> action.amountMinor
+    }
+    val initialText = when (action) {
+        is AiProposedAction.CreateTransaction -> action.description
+        is AiProposedAction.EditTransaction -> action.description
+        is AiProposedAction.CreateDebt -> action.personName
+        is AiProposedAction.CreateBudget -> action.name
+        is AiProposedAction.AdjustBudget -> action.name
+        is AiProposedAction.CreateGoal -> action.title
+        is AiProposedAction.ContributeSavingsGoal -> action.goalTitle
+        is AiProposedAction.CreateBill -> action.title
+    }
+    val textFieldLabel = when (action) {
+        is AiProposedAction.CreateDebt -> strings.fieldPerson
+        else -> strings.fieldNote
+    }
+
+    var amountText by remember(action) {
+        val major = initialMinor / 100.0
+        mutableStateOf(if (initialMinor % 100L == 0L) (initialMinor / 100L).toString() else major.toString())
+    }
+    var labelText by remember(action) { mutableStateOf(initialText) }
+    var debtDirection by remember(action) {
+        mutableStateOf((action as? AiProposedAction.CreateDebt)?.direction ?: "LENT")
+    }
+    var amountError by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = extra.surface,
+        title = {
+            HisabText(
+                text = strings.editActionLabel,
+                style = MaterialTheme.typography.titleMedium,
+                color = extra.textPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = {
+                        amountText = it
+                        amountError = false
+                    },
+                    label = { HisabText(strings.fieldAmount) },
+                    isError = amountError,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_edit_amount_input"),
+                )
+                if (action !is AiProposedAction.ContributeSavingsGoal) {
+                    OutlinedTextField(
+                        value = labelText,
+                        onValueChange = { labelText = it },
+                        label = { HisabText(textFieldLabel) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_edit_label_input"),
+                    )
+                }
+                if (action is AiProposedAction.CreateDebt) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val isLent = debtDirection == "LENT"
+                        Surface(
+                            onClick = { debtDirection = "LENT" },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isLent) extra.primarySoft else extra.subtleSurface,
+                            border = BorderStroke(1.dp, if (isLent) extra.primary else extra.border),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("ai_edit_debt_lent_btn"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                HisabText(
+                                    text = strings.debtDirectionLent,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isLent) extra.primary else extra.textSecondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { debtDirection = "BORROWED" },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (!isLent) extra.expenseSoft else extra.subtleSurface,
+                            border = BorderStroke(1.dp, if (!isLent) extra.expense else extra.border),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("ai_edit_debt_borrowed_btn"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                HisabText(
+                                    text = strings.debtDirectionBorrowed,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (!isLent) extra.expense else extra.textSecondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val minor = MoneyMath.parseToMinorUnits(amountText)
+                    if (minor == null || minor <= 0L) {
+                        amountError = true
+                        return@Button
+                    }
+                    val trimmed = labelText.trim()
+                    val updated = when (action) {
+                        is AiProposedAction.CreateTransaction -> action.copy(
+                            amountMinor = minor,
+                            description = trimmed.ifBlank { action.description },
+                        )
+                        is AiProposedAction.EditTransaction -> action.copy(
+                            amountMinor = minor,
+                            description = trimmed.ifBlank { action.description },
+                        )
+                        is AiProposedAction.CreateDebt -> action.copy(
+                            amountMinor = minor,
+                            personName = trimmed.ifBlank { action.personName },
+                            direction = debtDirection,
+                        )
+                        is AiProposedAction.CreateBudget -> action.copy(
+                            amountMinor = minor,
+                            name = trimmed.ifBlank { action.name },
+                        )
+                        is AiProposedAction.AdjustBudget -> action.copy(
+                            newLimitMinor = minor,
+                            name = trimmed.ifBlank { action.name },
+                        )
+                        is AiProposedAction.CreateGoal -> action.copy(
+                            targetMinor = minor,
+                            title = trimmed.ifBlank { action.title },
+                        )
+                        is AiProposedAction.ContributeSavingsGoal -> action.copy(
+                            addAmountMinor = minor,
+                        )
+                        is AiProposedAction.CreateBill -> action.copy(
+                            amountMinor = minor,
+                            title = trimmed.ifBlank { action.title },
+                        )
+                    }
+                    onSave(updated)
+                },
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("ai_edit_save_btn"),
+            ) {
+                HisabText(strings.confirmAndSave, style = MaterialTheme.typography.labelLarge)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                HisabText(strings.cancelLabel, style = MaterialTheme.typography.labelLarge, color = extra.textSecondary)
+            }
+        },
+    )
 }
 
 @Composable

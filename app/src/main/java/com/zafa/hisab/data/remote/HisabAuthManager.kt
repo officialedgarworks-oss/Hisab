@@ -1,57 +1,46 @@
 package com.zafa.hisab.data.remote
 
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
+import android.util.Base64
 import android.util.Log
-import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
-import com.google.firebase.Firebase
-import com.google.firebase.FirebaseNetworkException
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseAuthException
-import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
-import com.google.firebase.auth.FirebaseAuthUserCollisionException
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.auth
-import com.google.firebase.auth.userProfileChangeRequest
-import com.zafa.hisab.R
 import com.zafa.hisab.core.ProfilePictureHelper
+import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.exception.AuthRestException
+import io.github.jan.supabase.auth.providers.Google
+import io.github.jan.supabase.auth.providers.builtin.Email
+import io.github.jan.supabase.auth.providers.builtin.IDToken
+import io.github.jan.supabase.exceptions.HttpRequestException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.io.IOException
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 
-private tailrec fun Context?.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
+private const val TAG = "HisabAuth"
 
 /**
- * Pure JVM helper ensuring side-effect sync batches (Hisab ID claim, social refresh, FCM sync)
+ * Pure JVM helper ensuring side-effect sync batches (Hisab ID claim, social refresh, reminder sync)
  * execute at most once per active signed-in session UID, preventing duplicate triggers from
- * overlapping AuthStateListener and UI callbacks.
+ * overlapping auth state emissions and UI callbacks.
  */
 class AuthSyncTracker {
     @Volatile
@@ -71,12 +60,40 @@ class AuthSyncTracker {
     }
 }
 
-object HisabAuthManager {
-    val auth: FirebaseAuth get() = Firebase.auth
-    val currentUser: FirebaseUser? get() = Firebase.auth.currentUser
+/**
+ * Pure JVM nonce utilities for Google Credential Manager + Supabase ID-token sign-in.
+ * Google receives the SHA-256 hex digest; Supabase receives the original unhashed [rawNonce].
+ */
+object GoogleSignInNonce {
+    fun generateRawNonce(): String {
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    }
 
-    private val interactiveSignInInFlight = AtomicBoolean(false)
-    private val autoSignInInFlight = AtomicBoolean(false)
+    fun hashSha256Hex(rawNonce: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(rawNonce.toByteArray(Charsets.UTF_8))
+        return buildString(digest.size * 2) {
+            for (b in digest) {
+                append("%02x".format(b))
+            }
+        }
+    }
+}
+
+sealed interface GoogleSignInOutcome {
+    data class Success(val user: HisabUser) : GoogleSignInOutcome
+    data class Cancelled(val message: String) : GoogleSignInOutcome
+    data class Failure(val message: String) : GoogleSignInOutcome
+}
+
+object HisabAuthManager {
+    val authState: StateFlow<HisabUser?> get() = SupabaseClient.authState
+    val sessionStatus: StateFlow<AuthSessionStatus> get() = SupabaseClient.sessionStatus
+    val currentUser: HisabUser? get() = SupabaseClient.currentUser
+
+    private val signInInFlight = AtomicBoolean(false)
 
     @Volatile
     var lastCredentialPhotoUrl: String? = null
@@ -85,10 +102,17 @@ object HisabAuthManager {
     @Volatile
     private var lastCredentialPhotoUid: String? = null
 
-    /**
-     * Returns the in-memory Credential Manager photo URL only when it is either unassociated
-     * (in the brief window before FirebaseUser UID returns) or matches [uid].
-     */
+    fun init(context: Context) {
+        SupabaseClient.init(context)
+    }
+
+    fun isValidGoogleWebClientId(clientId: String): Boolean {
+        val trimmed = clientId.trim()
+        return trimmed.endsWith(".apps.googleusercontent.com") &&
+            trimmed.length > ".apps.googleusercontent.com".length &&
+            !trimmed.contains("YOUR_", ignoreCase = true)
+    }
+
     fun lastCredentialPhotoUrlFor(uid: String?): String? {
         val url = lastCredentialPhotoUrl ?: return null
         val ownerUid = lastCredentialPhotoUid
@@ -96,371 +120,277 @@ object HisabAuthManager {
         return null
     }
 
-    private fun recordCredentialPhoto(url: String?, uid: String? = null) {
+    internal fun recordPhoto(url: String?, uid: String?) {
         lastCredentialPhotoUrl = ProfilePictureHelper.normalizeGooglePhotoUrl(url)
         lastCredentialPhotoUid = if (lastCredentialPhotoUrl != null) uid else null
     }
 
-    private fun clearCredentialPhoto() {
+    internal fun clearPhoto() {
         lastCredentialPhotoUrl = null
         lastCredentialPhotoUid = null
     }
 
-    /**
-     * Reads the installed APK's public signing certificate SHA-1 fingerprint
-     * (colon-separated uppercase hex). Safe to surface for OAuth troubleshooting.
-     */
-    fun getAppSigningSha1(context: Context): String? = runCatching {
-        val pm = context.packageManager
-        val pkgName = context.packageName
-        val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
-            val signingInfo = info.signingInfo
-            val sig = if (signingInfo?.hasMultipleSigners() == true) {
-                signingInfo.apkContentsSigners.firstOrNull()
-            } else {
-                signingInfo?.signingCertificateHistory?.firstOrNull()
-            }
-            sig?.toByteArray()
-        } else {
-            @Suppress("DEPRECATION")
-            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES)
-            @Suppress("DEPRECATION")
-            info.signatures?.firstOrNull()?.toByteArray()
-        }
-        val bytes = certBytes ?: return null
-        val digest = MessageDigest.getInstance("SHA-1").digest(bytes)
-        digest.joinToString(":") { "%02X".format(it) }
-    }.getOrNull()
-
-    fun isOAuthConfigMismatchMessage(raw: String): Boolean =
-        raw.contains("28444") ||
-            raw.contains("28442") ||
-            raw.contains("12500") ||
-            raw.contains("10:") ||
-            raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
-            raw.contains("developer console", ignoreCase = true) ||
-            raw.contains("misconfigured", ignoreCase = true) ||
-            raw.contains("client_misconfiguration", ignoreCase = true) ||
-            raw.contains("not registered", ignoreCase = true) ||
-            raw.contains("unregistered", ignoreCase = true) ||
-            raw.contains("signature", ignoreCase = true) ||
-            raw.contains("certificate", ignoreCase = true) ||
-            raw.contains("calling package", ignoreCase = true) ||
-            raw.contains("package name", ignoreCase = true) ||
-            raw.contains("configuration", ignoreCase = true) ||
-            raw.contains("not set up", ignoreCase = true) ||
-            raw.contains("not authorized", ignoreCase = true) ||
-            raw.contains("invalid_client", ignoreCase = true) ||
-            raw.contains("api_disabled", ignoreCase = true) ||
-            raw.contains("reauth", ignoreCase = true) ||
-            raw.contains("whitelisted", ignoreCase = true) ||
-            raw.contains("oauth", ignoreCase = true) ||
-            raw.contains("fingerprint", ignoreCase = true) ||
-            raw.contains("sha-1", ignoreCase = true) ||
-            raw.contains("sha1", ignoreCase = true) ||
-            raw.contains("sha-256", ignoreCase = true) ||
-            raw.contains("sha256", ignoreCase = true)
-
-    fun isConfigMismatchError(error: Throwable): Boolean = when (error) {
-        is GetCredentialProviderConfigurationException -> true
-        is GetCredentialException -> isOAuthConfigMismatchMessage(error.message.orEmpty())
-        else -> false
+    internal fun isPlayServicesConfigCancellation(message: String): Boolean {
+        val lower = message.lowercase()
+        return "28444" in lower ||
+            "12500" in lower ||
+            "developer_error" in lower ||
+            "developer console" in lower ||
+            "not whitelisted" in lower ||
+            "signature mismatch" in lower ||
+            "certificate hash" in lower ||
+            "misconfigured" in lower ||
+            "reauth failed" in lower
     }
 
-    private fun appendSha1Hint(base: String, signingSha1: String?): String =
-        if (!signingSha1.isNullOrBlank()) "$base (APK SHA-1: $signingSha1)" else base
+    fun classifySignInError(error: Throwable): String {
+        val msg = error.message.orEmpty()
+        val lower = msg.lowercase()
+        return when {
+            error is SupabaseException && error.errorCode == "SUPABASE_NOT_CONFIGURED" ->
+                "Supabase is not configured yet. Add SUPABASE_URL and SUPABASE_ANON_KEY to your build secrets."
+            error is SupabaseException && error.errorCode == "GOOGLE_WEB_CLIENT_ID_MISSING" ->
+                "Google Sign-In is missing GOOGLE_WEB_CLIENT_ID (your Web OAuth Client ID ending in .apps.googleusercontent.com)."
+            error is SupabaseException && error.errorCode == "SESSION_EXPIRED" ->
+                "Your session expired. Please sign in again."
+            error is GetCredentialCancellationException -> {
+                if (isPlayServicesConfigCancellation(msg)) {
+                    "Google Sign-In configuration mismatch. Verify your Android OAuth client package name (com.zafa.hisab) and this APK's SHA-1 fingerprint."
+                } else {
+                    "Google Sign-In was cancelled."
+                }
+            }
+            error is NoCredentialException ->
+                "No Google account is available on this device. Add a Google account in device Settings and try again."
+            error is GetCredentialProviderConfigurationException ->
+                "Google Sign-In provider is unavailable or misconfigured on this device. Check Google Play Services and Android OAuth client setup."
+            error is GoogleIdTokenParsingException ->
+                "Could not read the Google ID token. Please try again."
+            error is AuthRestException -> {
+                when {
+                    lower.contains("invalid login credentials") || lower.contains("invalid_grant") ->
+                        "Invalid email or password. Please check your details and try again."
+                    lower.contains("email not confirmed") ->
+                        "Please verify your email address from the inbox link before signing in."
+                    lower.contains("user already registered") || lower.contains("already exists") ->
+                        "An account with this email already exists. Try signing in instead."
+                    lower.contains("password should be at least") ->
+                        "Password is too short. Use at least 6 characters."
+                    lower.contains("provider is not enabled") || lower.contains("unsupported provider") ->
+                        "Google Sign-In is not enabled in Supabase Authentication settings."
+                    lower.contains("nonce") ->
+                        "Security nonce check failed during Google Sign-In. Please retry."
+                    msg.isNotBlank() -> msg
+                    else -> "Authentication failed. Please try again."
+                }
+            }
+            lower.contains("invalid login credentials") || lower.contains("invalid_grant") ->
+                "Invalid email or password. Please check your details and try again."
+            lower.contains("email not confirmed") ->
+                "Please verify your email address from the inbox link before signing in."
+            lower.contains("user already registered") || lower.contains("already exists") ->
+                "An account with this email already exists. Try signing in instead."
+            lower.contains("password should be at least") ->
+                "Password is too short. Use at least 6 characters."
+            lower.contains("access_denied") || lower.contains("cancelled") ->
+                "Google Sign-In was cancelled."
+            lower.contains("provider is not enabled") || lower.contains("unsupported provider") ->
+                "Google Sign-In is not enabled in Supabase Authentication settings."
+            error is HttpRequestException || (error is IOException && error !is SupabaseException) ->
+                "Network error while signing in. Check your internet connection and try again."
+            isPlayServicesConfigCancellation(msg) ->
+                "Google Sign-In configuration mismatch. Verify your Android OAuth client package name (com.zafa.hisab) and this APK's SHA-1 fingerprint."
+            msg.isNotBlank() -> msg
+            else -> "Sign-in failed. Please try again."
+        }
+    }
 
     /**
-     * Converts Credential Manager and Firebase Auth exceptions into clear, actionable messages
-     * without leaking secrets or internal tokens.
+     * Native Google Sign-In using Google Credential Manager -> Google ID Token -> Supabase Auth SDK
+     * `signInWith(IDToken)`.
+     *
+     * Uses ONLY the Google OAuth Web Application Client ID ([SupabaseClient.googleWebClientId]) as
+     * `serverClientId`, passes a SHA-256 hashed nonce to Google, and sends the original raw nonce
+     * to Supabase Auth for replay protection.
      */
-    fun classifySignInError(error: Throwable, signingSha1: String? = null): String = when (error) {
-        is GetCredentialCancellationException -> classifyCancellationMessage(error, signingSha1)
-        is NoCredentialException ->
-            "No Google account found on this device. Add a Google account in Android Settings and try again."
-        is GetCredentialProviderConfigurationException -> appendSha1Hint(
-            "Google Sign-In is not configured properly for this build. Check SHA-1/SHA-256 fingerprints and Google Play Services.",
-            signingSha1,
-        )
-        is GoogleIdTokenParsingException ->
-            "Unable to verify the Google sign-in token. Please try again."
-        is FirebaseNetworkException ->
-            "Network error while signing in. Check your internet connection and try again."
-        is FirebaseAuthInvalidCredentialsException ->
-            "Google credentials could not be verified by Firebase. Please try again."
-        is FirebaseAuthUserCollisionException ->
-            "This email is already linked to another sign-in method."
-        is FirebaseAuthException ->
-            "Sign-in failed (${error.errorCode}). Please try again."
-        is GetCredentialException -> {
-            val msg = error.message.orEmpty()
-            if (isOAuthConfigMismatchMessage(msg)) {
-                appendSha1Hint(
-                    "Google Sign-In configuration mismatch (DEVELOPER_ERROR). Ensure this build's SHA-1 fingerprint is registered in Firebase Console.",
-                    signingSha1,
+    suspend fun signInWithGoogle(
+        context: Context,
+        credentialManager: CredentialManager = CredentialManager.create(context),
+    ): GoogleSignInOutcome {
+        if (!signInInFlight.compareAndSet(false, true)) {
+            return GoogleSignInOutcome.Cancelled("Sign-in is already in progress.")
+        }
+        try {
+            SupabaseClient.init(context)
+            if (!SupabaseClient.isConfigured) {
+                return GoogleSignInOutcome.Failure(
+                    classifySignInError(SupabaseException(0, "", "SUPABASE_NOT_CONFIGURED")),
                 )
-            } else {
-                error.localizedMessage ?: "Google Sign-In failed"
             }
+            val webClientId = SupabaseClient.googleWebClientId
+            if (!isValidGoogleWebClientId(webClientId)) {
+                return GoogleSignInOutcome.Failure(
+                    classifySignInError(SupabaseException(0, "", "GOOGLE_WEB_CLIENT_ID_MISSING")),
+                )
+            }
+
+            val rawNonce = GoogleSignInNonce.generateRawNonce()
+            val hashedNonce = GoogleSignInNonce.hashSha256Hex(rawNonce)
+
+            val credentialResponse = try {
+                val googleIdOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setAutoSelectEnabled(false)
+                    .setServerClientId(webClientId)
+                    .setNonce(hashedNonce)
+                    .build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(googleIdOption)
+                    .build()
+                credentialManager.getCredential(request = request, context = context)
+            } catch (_: NoCredentialException) {
+                // Fall back to explicit Sign-In with Google dialog (supports devices needing full picker).
+                val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(webClientId)
+                    .setNonce(hashedNonce)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(signInWithGoogleOption)
+                    .build()
+                credentialManager.getCredential(request = fallbackRequest, context = context)
+            }
+
+            val credential = credentialResponse.credential
+            if (credential !is CustomCredential ||
+                credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+            ) {
+                return GoogleSignInOutcome.Failure("Google did not return a valid ID token credential.")
+            }
+
+            val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
+            val googleIdToken = googleCredential.idToken
+            if (googleIdToken.isBlank()) {
+                return GoogleSignInOutcome.Failure("Google returned an empty ID token.")
+            }
+            val googlePhotoUrl = googleCredential.profilePictureUri?.toString()
+
+            val user = withContext(Dispatchers.IO) {
+                val sdk = SupabaseClient.requireSdk()
+                sdk.auth.signInWith(IDToken) {
+                    idToken = googleIdToken
+                    provider = Google
+                    nonce = rawNonce
+                }
+                val session = sdk.auth.currentSessionOrNull()
+                    ?: throw SupabaseException(401, "Supabase did not return a valid session.")
+                val userInfo = session.user ?: sdk.auth.currentUserOrNull()
+                    ?: throw SupabaseException(401, "Supabase did not return a user profile.")
+                val mapped = SupabaseClient.mapUserInfo(userInfo).let { base ->
+                    if (base.photoUrl.isNullOrBlank() && !googlePhotoUrl.isNullOrBlank()) {
+                        base.copy(photoUrl = googlePhotoUrl)
+                    } else {
+                        base
+                    }
+                }
+                recordPhoto(googlePhotoUrl ?: mapped.photoUrl, mapped.uid)
+                SupabaseClient.setAuthenticatedUserForState(mapped)
+                mapped
+            }
+            return GoogleSignInOutcome.Success(user)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: GetCredentialCancellationException) {
+            return if (isPlayServicesConfigCancellation(e.message.orEmpty())) {
+                Log.w(TAG, "Google Sign-In config cancellation: ${e.message}")
+                GoogleSignInOutcome.Failure(classifySignInError(e))
+            } else {
+                GoogleSignInOutcome.Cancelled(classifySignInError(e))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Google Sign-In failed (${e.javaClass.simpleName}): ${e.message}")
+            return GoogleSignInOutcome.Failure(classifySignInError(e))
+        } finally {
+            signInInFlight.set(false)
         }
-        else -> error.localizedMessage ?: "Google Sign-In failed"
     }
 
-    fun classifyCancellationMessage(
-        error: GetCredentialCancellationException,
-        signingSha1: String? = null,
-    ): String {
-        val raw = error.message.orEmpty()
-        return if (isOAuthConfigMismatchMessage(raw)) {
-            appendSha1Hint(
-                "Google Sign-In was cancelled due to a configuration mismatch. Verify this build's SHA-1 fingerprint in Firebase Console.",
-                signingSha1,
-            )
-        } else {
-            "Google Sign-In was cancelled. Select a Google account to continue."
-        }
-    }
-
-    private suspend fun exchangeGoogleCredential(
-        googleCred: GoogleIdTokenCredential,
-    ): FirebaseUser? = withContext(NonCancellable) {
-        val token = googleCred.idToken
-        if (token.isBlank()) return@withContext null
-
-        val normalizedPhoto = ProfilePictureHelper.normalizeGooglePhotoUrl(
-            googleCred.profilePictureUri?.toString(),
-        )
-        // Store before signInWithCredential so AuthStateListener can immediately read it.
-        recordCredentialPhoto(normalizedPhoto, uid = null)
-
-        val result = Firebase.auth
-            .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
-            .await()
-        val user = result.user ?: run {
-            clearCredentialPhoto()
-            return@withContext null
-        }
-
-        recordCredentialPhoto(normalizedPhoto, uid = user.uid)
-        syncCredentialProfileIfMissing(
-            user = user,
-            normalizedPhotoUrl = normalizedPhoto,
-            displayNameHint = googleCred.displayName,
-        )
-        user
-    }
-
-    private suspend fun syncCredentialProfileIfMissing(
-        user: FirebaseUser,
-        normalizedPhotoUrl: String?,
-        displayNameHint: String?,
-    ) {
-        val needsPhoto = user.photoUrl == null && !normalizedPhotoUrl.isNullOrBlank()
-        val needsName = user.displayName.isNullOrBlank() && !displayNameHint.isNullOrBlank()
-        if (!needsPhoto && !needsName) return
+    suspend fun signInWithEmail(
+        context: Context,
+        email: String,
+        password: String,
+    ): Result<HisabUser> = withContext(Dispatchers.IO) {
         runCatching {
-            val req = userProfileChangeRequest {
-                if (needsPhoto) photoUri = Uri.parse(normalizedPhotoUrl)
-                if (needsName) displayName = displayNameHint
+            SupabaseClient.init(context)
+            val sdk = SupabaseClient.requireSdk()
+            val cleanEmail = email.trim()
+            require(cleanEmail.contains("@")) { "Enter a valid email address." }
+            require(password.length >= 6) { "Password must be at least 6 characters." }
+            sdk.auth.signInWith(Email) {
+                this.email = cleanEmail
+                this.password = password
             }
-            user.updateProfile(req).await()
-        }.onFailure { e ->
-            Log.w("Auth", "Best-effort Firebase profile update skipped: ${e.message}")
+            val userInfo = sdk.auth.currentUserOrNull()
+                ?: throw IllegalStateException("Sign-in did not return a user session.")
+            val mapped = SupabaseClient.mapUserInfo(userInfo)
+            recordPhoto(mapped.photoUrl, mapped.uid)
+            SupabaseClient.setAuthenticatedUserForState(mapped)
+            mapped
         }
     }
 
-    /**
-     * Silent auto sign-in using GetGoogleIdOption in its own single-option request.
-     * Protected by a single-flight guard so duplicate requests are ignored.
-     */
-    fun attemptAutoSignIn(
+    sealed interface SignUpOutcome {
+        data class SignedIn(val user: HisabUser) : SignUpOutcome
+        data class ConfirmationRequired(val email: String) : SignUpOutcome
+    }
+
+    suspend fun signUpWithEmail(
         context: Context,
-        credentialManager: CredentialManager,
-        onAuthSuccess: (FirebaseUser) -> Unit,
-        onUnauthenticated: () -> Unit,
-        scope: CoroutineScope,
-    ) {
-        val existing = Firebase.auth.currentUser
-        if (existing != null) {
-            onAuthSuccess(existing)
-            return
-        }
-        if (!autoSignInInFlight.compareAndSet(false, true)) {
-            return
-        }
-        val activity = context.findActivity() ?: run {
-            autoSignInInFlight.set(false)
-            onUnauthenticated()
-            return
-        }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            autoSignInInFlight.set(false)
-            onUnauthenticated()
-            return
-        }
-        if (clientId.isBlank()) {
-            autoSignInInFlight.set(false)
-            onUnauthenticated()
-            return
-        }
-        if (!scope.isActive) {
-            autoSignInInFlight.set(false)
-            onUnauthenticated()
-            return
-        }
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(true)
-            .setServerClientId(clientId)
-            .setAutoSelectEnabled(true)
-            .build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
-        val job = scope.launch {
-            try {
-                val cred = credentialManager.getCredential(activity, request).credential
-                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
-                    if (googleCred.idToken.isBlank()) {
-                        onUnauthenticated()
-                        return@launch
+        email: String,
+        password: String,
+        displayName: String = "",
+    ): Result<SignUpOutcome> = withContext(Dispatchers.IO) {
+        runCatching {
+            SupabaseClient.init(context)
+            val sdk = SupabaseClient.requireSdk()
+            val cleanEmail = email.trim()
+            require(cleanEmail.contains("@")) { "Enter a valid email address." }
+            require(password.length >= 6) { "Password must be at least 6 characters." }
+            sdk.auth.signUpWith(Email) {
+                this.email = cleanEmail
+                this.password = password
+                if (displayName.isNotBlank()) {
+                    this.data = buildJsonObject {
+                        put("full_name", displayName.trim().take(80))
                     }
-                    withContext(NonCancellable) {
-                        val user = exchangeGoogleCredential(googleCred)
-                        if (user != null) {
-                            onAuthSuccess(user)
-                        } else {
-                            onUnauthenticated()
-                        }
-                    }
-                } else {
-                    onUnauthenticated()
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                if (Firebase.auth.currentUser == null) {
-                    clearCredentialPhoto()
-                }
-                onUnauthenticated()
+            }
+            val session = sdk.auth.currentSessionOrNull()
+            val userInfo = session?.user
+            if (session != null && userInfo != null) {
+                val mapped = SupabaseClient.mapUserInfo(userInfo)
+                recordPhoto(mapped.photoUrl, mapped.uid)
+                SupabaseClient.setAuthenticatedUserForState(mapped)
+                SignUpOutcome.SignedIn(mapped)
+            } else {
+                SignUpOutcome.ConfirmationRequired(cleanEmail)
             }
         }
-        job.invokeOnCompletion { autoSignInInFlight.set(false) }
     }
 
     /**
-     * Interactive Google Sign-In using GetSignInWithGoogleOption in its own single-option request.
-     * Protected by a single-flight guard so rapid taps cannot trigger duplicate sign-in sheets.
-     * The Firebase credential exchange runs under [NonCancellable] so root navigation triggered
-     * by AuthStateListener cannot cancel profile sync or onboarding completion mid-flight.
-     */
-    fun launchGoogleSignIn(
-        context: Context,
-        credentialManager: CredentialManager,
-        scope: CoroutineScope,
-        onAuthSuccess: (FirebaseUser) -> Unit,
-        onAuthError: (String) -> Unit,
-        onAuthCancelled: (String) -> Unit = {},
-    ) {
-        if (!interactiveSignInInFlight.compareAndSet(false, true)) {
-            return
-        }
-        val activity = context.findActivity() ?: run {
-            interactiveSignInInFlight.set(false)
-            onAuthError("Unable to launch Google Sign-In without an Activity context")
-            return
-        }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            interactiveSignInInFlight.set(false)
-            onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
-            return
-        }
-        if (clientId.isBlank()) {
-            interactiveSignInInFlight.set(false)
-            onAuthError("Google Sign-In configuration missing: default_web_client_id is empty")
-            return
-        }
-        if (!scope.isActive) {
-            interactiveSignInInFlight.set(false)
-            onAuthError("Sign-in screen is no longer active. Please try again.")
-            return
-        }
-        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(signInOption)
-            .build()
-        val job = scope.launch {
-            try {
-                val cred = credentialManager.getCredential(activity, request).credential
-                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
-                    if (googleCred.idToken.isBlank()) {
-                        onAuthError("Google Sign-In returned an empty ID token")
-                        return@launch
-                    }
-                    withContext(NonCancellable) {
-                        val user = exchangeGoogleCredential(googleCred)
-                        if (user != null) {
-                            onAuthSuccess(user)
-                        } else {
-                            onAuthError("Sign-in did not return a user profile")
-                        }
-                    }
-                } else {
-                    onAuthError("Unexpected credential type returned")
-                }
-            } catch (e: GetCredentialCancellationException) {
-                val sha1 = getAppSigningSha1(context)
-                Log.w(
-                    "Auth",
-                    "Google Sign-In flow cancelled or dismissed (${e.type}) pkg=${context.packageName} sha1=${sha1 ?: "unknown"}: ${e.message}",
-                    e,
-                )
-                if (Firebase.auth.currentUser == null) {
-                    clearCredentialPhoto()
-                }
-                val classified = classifyCancellationMessage(e, sha1)
-                if (isOAuthConfigMismatchMessage(e.message.orEmpty())) {
-                    onAuthError(classified)
-                } else {
-                    onAuthCancelled(classified)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val sha1 = getAppSigningSha1(context)
-                Log.e(
-                    "Auth",
-                    "Google Sign-In failed (${(e as? GetCredentialException)?.type ?: e.javaClass.simpleName}) pkg=${context.packageName} sha1=${sha1 ?: "unknown"}",
-                    e,
-                )
-                if (Firebase.auth.currentUser == null) {
-                    clearCredentialPhoto()
-                }
-                onAuthError(classifySignInError(e, sha1))
-            }
-        }
-        job.invokeOnCompletion { interactiveSignInInFlight.set(false) }
-    }
-
-    /**
-     * Refreshes an already-persisted FirebaseUser's profile (displayName, photoUrl) on cold start.
-     * Offline or transient errors are ignored so persisted sessions remain intact.
+     * Refreshes an already-restored Supabase user profile on cold start.
+     * Offline or transient errors keep the encrypted session intact.
      */
     fun refreshSignedInUserProfile(
         scope: CoroutineScope,
-        onRefreshed: (FirebaseUser, String?) -> Unit,
+        onRefreshed: (HisabUser, String?) -> Unit,
     ) {
-        val user = Firebase.auth.currentUser ?: return
+        val sdk = SupabaseClient.supabaseSdk ?: return
+        if (sdk.auth.currentSessionOrNull() == null) return
         scope.launch {
             try {
-                user.reload().await()
-                val refreshed = Firebase.auth.currentUser ?: return@launch
+                val refreshedInfo = sdk.auth.retrieveUserForCurrentSession(updateSession = true)
+                val refreshed = SupabaseClient.mapUserInfo(refreshedInfo)
+                SupabaseClient.setAuthenticatedUserForState(refreshed)
                 val photoUrl = ProfilePictureHelper.extractGooglePhotoUrl(
                     user = refreshed,
                     credentialPhotoUrl = lastCredentialPhotoUrlFor(refreshed.uid),
@@ -469,25 +399,35 @@ object HisabAuthManager {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w("Auth", "Profile reload skipped (offline or transient): ${e.message}")
+                Log.w(TAG, "Profile refresh skipped (offline or transient): ${e.javaClass.simpleName}")
             }
         }
     }
 
     /**
-     * Safe sign-out wrapping credential clearing & Firebase sign-out in NonCancellable.
+     * Signs out from Supabase Auth, clears encrypted session storage, and clears Google Credential
+     * Manager state so account switching works reliably on the next login.
      */
-    suspend fun signOut(credentialManager: CredentialManager) {
+    suspend fun signOut(context: Context? = null) {
         withContext(NonCancellable) {
-            clearCredentialPhoto()
-            try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
-            } catch (e: Exception) {
-                Log.w("Auth", "Failed to clear credential state: ${e.message}")
-            } finally {
-                Firebase.auth.signOut()
+            clearPhoto()
+            val sdk = SupabaseClient.supabaseSdk
+            if (sdk != null) {
+                runCatching {
+                    sdk.auth.signOut()
+                }.onFailure { e ->
+                    Log.w(TAG, "Remote sign-out skipped (offline or transient): ${e.javaClass.simpleName}")
+                    runCatching { sdk.auth.clearSession() }
+                }
+            }
+            SupabaseClient.setAuthenticatedUserForState(null)
+            if (context != null) {
+                runCatching {
+                    CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+                }.onFailure { e ->
+                    Log.w(TAG, "Credential Manager clear state skipped: ${e.javaClass.simpleName}")
+                }
             }
         }
     }
 }
-

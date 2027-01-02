@@ -11,14 +11,13 @@ import android.net.Uri
 import android.os.Build
 import android.util.Base64
 import android.util.LruCache
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.GoogleAuthProvider
+import com.zafa.hisab.data.remote.HisabUser
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.URI
 
 object ProfilePictureHelper {
-    const val MAX_AVATAR_BYTES = 60 * 1024 // 60 KB strict Firestore cap
+    const val MAX_AVATAR_BYTES = 60 * 1024 // 60 KB strict avatar payload cap
     const val MAX_DIMENSION_PX = 256
     private const val DATA_URI_PREFIX = "data:image/jpeg;base64,"
     private val bitmapCache = LruCache<Int, Bitmap>(12)
@@ -282,17 +281,17 @@ object ProfilePictureHelper {
 
     /**
      * Resolves the best available Google profile photo URL in priority order:
-     * fresh Credential Manager photo -> FirebaseUser.photoUrl -> Google providerData -> cached DataStore URL.
+     * fresh OAuth callback photo -> HisabUser.photoUrl -> provider photo -> cached DataStore URL.
      */
     fun resolveGooglePhotoUrl(
         credentialPhotoUrl: String? = null,
-        firebasePhotoUrl: String? = null,
+        authPhotoUrl: String? = null,
         providerPhotoUrl: String? = null,
         cachedPhotoUrl: String? = null,
     ): String? {
         return sequenceOf(
             credentialPhotoUrl,
-            firebasePhotoUrl,
+            authPhotoUrl,
             providerPhotoUrl,
             cachedPhotoUrl,
         )
@@ -301,18 +300,14 @@ object ProfilePictureHelper {
     }
 
     fun extractGooglePhotoUrl(
-        user: FirebaseUser?,
+        user: HisabUser?,
         credentialPhotoUrl: String? = null,
         cachedPhotoUrl: String? = null,
     ): String? {
-        val providerPhoto = user?.providerData
-            ?.firstOrNull { it.providerId == GoogleAuthProvider.PROVIDER_ID }
-            ?.photoUrl
-            ?.toString()
         return resolveGooglePhotoUrl(
             credentialPhotoUrl = credentialPhotoUrl,
-            firebasePhotoUrl = user?.photoUrl?.toString(),
-            providerPhotoUrl = providerPhoto,
+            authPhotoUrl = user?.photoUrl,
+            providerPhotoUrl = null,
             cachedPhotoUrl = cachedPhotoUrl,
         )
     }

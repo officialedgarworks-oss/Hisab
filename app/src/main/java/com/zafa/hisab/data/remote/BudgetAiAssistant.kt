@@ -1,46 +1,16 @@
 package com.zafa.hisab.data.remote
 
-import android.util.Log
-import com.zafa.hisab.core.ConfidenceLevel
 import com.zafa.hisab.core.DeterministicBudgetAnalysis
 import com.zafa.hisab.core.ExceedRiskLevel
 import com.zafa.hisab.core.MoneyMath
 import com.zafa.hisab.i18n.AppLanguage
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 
-private const val TAG = "BudgetAiAssistant"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
-
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded",
-)
+private const val BUDGET_AI_TIMEOUT_MS = 45_000L
 
 data class BudgetAiAdvice(
     val headline: String,
@@ -63,94 +33,41 @@ sealed interface BudgetAiUiState {
 
 object BudgetAiAssistant {
 
-    private val adviceSchema = Schema.obj(
-        properties = mapOf(
-            "headline" to Schema.string(description = "One concise headline summarizing overall budget health."),
-            "patternSummary" to Schema.string(description = "2-3 sentence explanation of current spending patterns using only supplied figures."),
-            "exceedRiskSummary" to Schema.string(description = "Clear statement of whether budgets are likely to be exceeded and why."),
-            "dailyAllowanceNote" to Schema.string(description = "Brief explanation of basic vs adjusted daily allowance."),
-            "categoryRecommendations" to Schema.array(
-                items = Schema.string(),
-                description = "Up to 3 actionable, concrete tips based only on supplied categories.",
+    private val adviceSchemaJson: JSONObject = JSONObject().apply {
+        put("type", "object")
+        put(
+            "properties",
+            JSONObject().apply {
+                put("headline", JSONObject().put("type", "string").put("description", "One concise headline summarizing overall budget health."))
+                put("patternSummary", JSONObject().put("type", "string").put("description", "2-3 sentence explanation of current spending patterns using only supplied figures."))
+                put("exceedRiskSummary", JSONObject().put("type", "string").put("description", "Clear statement of whether budgets are likely to be exceeded and why."))
+                put("dailyAllowanceNote", JSONObject().put("type", "string").put("description", "Brief explanation of basic vs adjusted daily allowance."))
+                put("categoryRecommendations", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")))
+                put("highSpendAlerts", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")))
+                put("confidenceExplanation", JSONObject().put("type", "string"))
+            },
+        )
+        put(
+            "required",
+            JSONArray(
+                listOf(
+                    "headline",
+                    "patternSummary",
+                    "exceedRiskSummary",
+                    "dailyAllowanceNote",
+                    "categoryRecommendations",
+                    "highSpendAlerts",
+                    "confidenceExplanation",
+                ),
             ),
-            "highSpendAlerts" to Schema.array(
-                items = Schema.string(),
-                description = "Any unusually high spending callouts from the supplied anomalies list (empty array if none).",
-            ),
-            "confidenceExplanation" to Schema.string(description = "Note on data confidence level and any insufficient-history limitation."),
-        ),
-    )
-
-    private val sharedSystemInstruction = content {
-        text(
-            "You are a concise personal budget analyst inside Hisab-হিসাব. " +
-                "All monetary numbers, totals, remaining days, and risk scores have already been computed deterministically. " +
-                "NEVER invent amounts, percentages, or categories not present in the prompt. " +
-                "Respond strictly in the user's requested language (standard English or natural Bangladeshi Bengali)."
         )
     }
 
-    private fun buildConfig(level: ThinkingLevel) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = adviceSchema
-        maxOutputTokens = 4096
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
-    }
-
-    private val primaryModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildConfig(ThinkingLevel.LOW),
-            systemInstruction = sharedSystemInstruction,
-        )
-    }
-
-    private val fallbackModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = sharedSystemInstruction,
-        )
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (HisabAiAgent.isAppCheckError(e)) {
-            return false
-        }
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if (NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
-    }
-
-    private suspend fun <T> runWithFallback(
-        block: suspend (GenerativeModel, String) -> T,
-    ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel, "gemini-4-hydrogen") }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary AI model timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                throw e
-            }
-            Log.w(TAG, "Primary AI model hit transient error; failing over", e)
-        }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel, "gemini-3.5-flash-lite") }
-    }
+    private const val SHARED_SYSTEM_INSTRUCTION =
+        "You are a concise personal budget analyst inside Hisab-হিসাব. " +
+            "All monetary numbers, totals, remaining days, and risk scores have already been computed deterministically. " +
+            "NEVER invent amounts, percentages, or categories not present in the prompt. " +
+            "Respond strictly in the user's requested language (standard English or natural Bangladeshi Bengali)."
 
     fun buildGroundedPrompt(
         analysis: DeterministicBudgetAnalysis,
@@ -181,7 +98,7 @@ object BudgetAiAssistant {
                     "  * ${m.budget.name} [${m.budget.period}]: limit=${fmt(m.budget.limitMinor)}, spent=${fmt(m.spentMinor)}, " +
                         "remaining=${fmt(m.remainingMinor)}, daysLeft=${m.remainingDays}, " +
                         "basicDaily=${fmt(m.basicDailySafeMinor)}, adjustedDaily=${fmt(m.adjustedDailySafeMinor)}, " +
-                        "status=${m.trackStatus.name}, risk=${m.exceedRisk.name}"
+                        "status=${m.trackStatus.name}, risk=${m.exceedRisk.name}",
                 )
             }
         }
@@ -213,17 +130,25 @@ object BudgetAiAssistant {
         onStreamProgress: (Int) -> Unit = {},
     ): BudgetAiAdvice {
         val prompt = buildGroundedPrompt(analysis, currencyCode, language, useBanglaDigits)
-        val (jsonString, modelUsed) = runWithFallback { model, name ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    onStreamProgress(buffer.length)
-                }
+        val payload = JSONObject()
+            .put("mode", "budget")
+            .put("prompt", prompt)
+            .put("systemInstruction", SHARED_SYSTEM_INSTRUCTION)
+            .put("responseSchema", adviceSchemaJson)
+
+        val response = try {
+            withTimeout(BUDGET_AI_TIMEOUT_MS) {
+                SupabaseClient.invokeEdgeFunction("hisab-ai", payload)
             }
-            buffer.toString() to name
+        } catch (e: TimeoutCancellationException) {
+            throw e
+        } catch (e: CancellationException) {
+            throw e
         }
+
+        val jsonString = response.optString("text")
+        val modelUsed = response.optString("model").ifBlank { "gemini-2.5-flash" }
+        onStreamProgress(jsonString.length)
 
         if (jsonString.isBlank()) {
             throw IllegalStateException("AI returned an empty response.")

@@ -1,11 +1,10 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
 }
 
 android {
@@ -20,6 +19,23 @@ android {
     versionName = providers.gradleProperty("hisabVersionName").orNull?.takeIf { it.isNotBlank() } ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val envProps = Properties().apply {
+      val envFile = rootProject.file(".env")
+      if (envFile.exists()) envFile.inputStream().use(::load)
+    }
+    fun supabaseBuildConfigValue(key: String): String {
+      val raw = (System.getenv(key)?.takeIf { it.isNotBlank() }
+        ?: envProps.getProperty(key).orEmpty())
+        .trim()
+        .removeSurrounding("\"")
+        .removeSurrounding("'")
+      val escaped = raw.replace("\\", "\\\\").replace("\"", "\\\"")
+      return "\"$escaped\""
+    }
+    buildConfigField("String", "SUPABASE_URL", supabaseBuildConfigValue("SUPABASE_URL"))
+    buildConfigField("String", "SUPABASE_ANON_KEY", supabaseBuildConfigValue("SUPABASE_ANON_KEY"))
+    buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", supabaseBuildConfigValue("GOOGLE_WEB_CLIENT_ID"))
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -94,16 +110,13 @@ android {
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.addAll(listOf("SUPABASE_URL", "SUPABASE_ANON_KEY", "GOOGLE_WEB_CLIENT_ID"))
 }
-
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.biometric)
@@ -128,21 +141,17 @@ dependencies {
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   implementation(libs.androidx.work.runtime.ktx)
-  implementation(libs.firebase.ai)
-  implementation(libs.firebase.firestore)
-  implementation(libs.firebase.auth)
-  implementation(libs.firebase.messaging)
-  implementation(libs.firebase.storage)
-  implementation(libs.androidx.credentials)
-  implementation(libs.androidx.credentials.play.services)
-  implementation(libs.googleid)
-  implementation(libs.firebase.appcheck.recaptcha)
-  debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services.auth)
+  implementation(libs.googleid)
+  implementation(platform(libs.supabase.bom))
+  implementation(libs.supabase.auth.kt)
+  implementation(libs.ktor.client.okhttp)
   // implementation(libs.play.services.location)
   implementation(libs.play.services.ads)
   // implementation(libs.retrofit)

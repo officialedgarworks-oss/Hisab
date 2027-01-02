@@ -593,7 +593,7 @@ fun PlanHubScreen(
                             }
                         }
 
-                        // Smart Budget Analysis (Firebase AI Logic)
+                        // Smart Budget Analysis (Supabase Edge Function AI)
                         item {
                             SmartBudgetAnalysisCard(
                                 state = state,

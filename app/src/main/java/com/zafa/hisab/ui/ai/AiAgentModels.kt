@@ -9,12 +9,18 @@ enum class AiIntent {
     CHAT,
     CREATE_TRANSACTION,
     EDIT_TRANSACTION,
+    CREATE_DEBT,
     CREATE_BUDGET,
     ADJUST_BUDGET,
     CREATE_GOAL,
+    CONTRIBUTE_GOAL,
     CREATE_BILL,
     ANALYZE_SPENDING,
     MONTHLY_PLAN,
+    MONTHLY_REPORT,
+    ACCOUNT_BALANCE,
+    BUDGET_STATUS,
+    UPCOMING_BILLS,
     ORGANIZE_CATEGORIES,
 }
 
@@ -99,6 +105,25 @@ sealed interface AiProposedAction {
         val categoryLabel: String = "Savings",
     ) : AiProposedAction
 
+    data class CreateDebt(
+        val personName: String,
+        val direction: String, // LENT, BORROWED
+        val amountMinor: Long,
+        val currency: String,
+        val dueDateMillis: Long?,
+        val dateDisplay: String,
+        val notes: String = "",
+    ) : AiProposedAction
+
+    data class ContributeSavingsGoal(
+        val targetGoalId: String,
+        val goalTitle: String,
+        val currentSavedMinor: Long,
+        val targetMinor: Long,
+        val addAmountMinor: Long,
+        val currency: String,
+    ) : AiProposedAction
+
     data class CreateBill(
         val title: String,
         val amountMinor: Long,
@@ -119,7 +144,9 @@ sealed interface AiUndoRecord {
     data class RestoreEditedTx(val previous: TransactionEntity) : AiUndoRecord
     data class DeleteCreatedBudget(val budgetId: String) : AiUndoRecord
     data class RestoreEditedBudget(val previous: BudgetEntity) : AiUndoRecord
+    data class DeleteCreatedDebt(val debtId: String) : AiUndoRecord
     data class DeleteCreatedGoal(val goalId: String) : AiUndoRecord
+    data class RestoreSavingsGoal(val previous: SavingsGoalEntity) : AiUndoRecord
     data class DeleteCreatedBill(val billId: String) : AiUndoRecord
 }
 
@@ -128,6 +155,7 @@ data class AiPendingActionCard(
     val status: AiActionStatus = AiActionStatus.PENDING,
     val errorMessage: String? = null,
     val undoRecord: AiUndoRecord? = null,
+    val idempotencyKey: String = "",
 )
 
 enum class AiRole {

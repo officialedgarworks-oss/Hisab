@@ -76,13 +76,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.zafa.hisab.data.remote.AiFinancialSnapshot
 import com.zafa.hisab.i18n.AppLanguage
 import com.zafa.hisab.i18n.aiAgentStringsFor
 import com.zafa.hisab.ui.HisabUiState
 import com.zafa.hisab.ui.ai.AiChatMessage
+import com.zafa.hisab.ui.ai.AiPendingActionCard
+import com.zafa.hisab.ui.ai.AiProposedAction
 import com.zafa.hisab.ui.ai.AiRole
+import com.zafa.hisab.ui.ai.HisabFinancialToolEngine
 import com.zafa.hisab.ui.ai.HisabVoiceController
+import com.zafa.hisab.ui.ai.LiveToolOutcome
 import com.zafa.hisab.ui.ai.VoiceState
+import com.zafa.hisab.ui.ai.live.GeminiLiveClient
 import com.zafa.hisab.ui.components.HisabText
 import com.zafa.hisab.ui.theme.HisabSpacing
 import com.zafa.hisab.ui.theme.LocalHisabExtraColors
@@ -99,6 +105,9 @@ fun HisabAiAgentScreen(
     onUndoAction: (messageId: String) -> Unit,
     onClearConversation: () -> Unit,
     onOpenManualEntry: () -> Unit,
+    onEditAction: (messageId: String, updated: AiProposedAction) -> Unit = { _, _ -> },
+    onStageLiveAction: (card: AiPendingActionCard, summary: String) -> String = { _, _ -> "" },
+    onBuildLiveSnapshot: () -> AiFinancialSnapshot? = { null },
 ) {
     BackHandler(onBack = onBack)
 
@@ -110,7 +119,8 @@ fun HisabAiAgentScreen(
     val session = state.aiAgentState
 
     var draftText by remember { mutableStateOf("") }
-    var voicePanelOpen by remember { mutableStateOf(initialVoiceMode) }
+    var voicePanelOpen by remember { mutableStateOf(false) }
+    var liveModeActive by remember { mutableStateOf(initialVoiceMode) }
     var hasMicPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -119,6 +129,14 @@ fun HisabAiAgentScreen(
     var lastSpokenMsgId by remember {
         mutableStateOf(session.messages.lastOrNull { it.role == AiRole.ASSISTANT }?.id)
     }
+
+    val liveClient = remember(context) {
+        GeminiLiveClient(
+            context = context,
+            isBanglaUi = { lang == AppLanguage.BN },
+        )
+    }
+    val liveState by liveClient.state.collectAsState()
 
     val voiceController = remember(context) {
         HisabVoiceController(
@@ -132,8 +150,26 @@ fun HisabAiAgentScreen(
     }
     val voiceState by voiceController.state.collectAsState()
 
+    fun startLiveVoiceSession() {
+        val initialSnap = onBuildLiveSnapshot() ?: return
+        liveClient.startSession(
+            snapshotProvider = { onBuildLiveSnapshot() ?: initialSnap },
+            languageHint = if (lang == AppLanguage.BN) "bn" else "auto",
+            toolExecutor = { call ->
+                val snap = onBuildLiveSnapshot() ?: initialSnap
+                when (val outcome = HisabFinancialToolEngine.executeToolCall(call, snap)) {
+                    is LiveToolOutcome.ReadResult -> outcome.json
+                    is LiveToolOutcome.ProposedAction -> {
+                        onStageLiveAction(outcome.card, outcome.assistantSummary)
+                        outcome.responseJson
+                    }
+                }
+            },
+        )
+    }
+
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(voiceController, lifecycleOwner, context) {
+    DisposableEffect(voiceController, liveClient, lifecycleOwner, context) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
@@ -146,6 +182,7 @@ fun HisabAiAgentScreen(
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
                     voiceController.cancelListening()
                     voiceController.stopSpeaking()
+                    liveClient.endSession()
                 }
                 else -> Unit
             }
@@ -154,6 +191,7 @@ fun HisabAiAgentScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             voiceController.release()
+            liveClient.release()
         }
     }
 
@@ -161,9 +199,11 @@ fun HisabAiAgentScreen(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasMicPermission = granted
-        if (granted && voicePanelOpen) {
+        if (granted && liveModeActive) {
+            startLiveVoiceSession()
+        } else if (granted && voicePanelOpen) {
             voiceController.startListening(lang, aiStrings)
-        } else if (!granted) {
+        } else if (!granted && voicePanelOpen) {
             voiceController.markError(aiStrings.voicePermissionBody)
         }
     }
@@ -189,6 +229,18 @@ fun HisabAiAgentScreen(
         voiceController.startListening(lang, aiStrings)
     }
 
+    fun openLiveVoice() {
+        voiceController.cancelListening()
+        voiceController.stopSpeaking()
+        voicePanelOpen = false
+        liveModeActive = true
+        if (!hasMicPermission) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        startLiveVoiceSession()
+    }
+
     fun launchSystemRecognizer() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -200,7 +252,7 @@ fun HisabAiAgentScreen(
 
     LaunchedEffect(initialVoiceMode) {
         if (initialVoiceMode) {
-            startVoiceCapture()
+            openLiveVoice()
         }
     }
 
@@ -212,12 +264,51 @@ fun HisabAiAgentScreen(
         }
     }
 
-    LaunchedEffect(session.messages.lastOrNull()?.id, voicePanelOpen) {
+    LaunchedEffect(session.messages.lastOrNull()?.id, voicePanelOpen, liveModeActive) {
         val latest = session.messages.lastOrNull() ?: return@LaunchedEffect
-        if (voicePanelOpen && latest.role == AiRole.ASSISTANT && latest.id != lastSpokenMsgId) {
+        if (!liveModeActive && voicePanelOpen && latest.role == AiRole.ASSISTANT && latest.id != lastSpokenMsgId) {
             lastSpokenMsgId = latest.id
             voiceController.speak(latest.text, lang)
         }
+    }
+
+    if (liveModeActive) {
+        HisabLiveVoiceScreen(
+            liveState = liveState,
+            pendingCards = session.messages.filter { it.pendingAction != null },
+            hasMicPermission = hasMicPermission,
+            language = lang,
+            useBanglaDigits = state.prefs.useBanglaDigits,
+            strings = aiStrings,
+            onRequestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+            onStartOrReconnect = {
+                if (hasMicPermission) startLiveVoiceSession()
+                else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            },
+            onToggleMicMute = { liveClient.setMicMuted(!liveState.isMicMuted) },
+            onToggleSpeakerMute = { liveClient.setSpeakerMuted(!liveState.isSpeakerMuted) },
+            onInterrupt = { liveClient.interruptAiSpeech() },
+            onEndSession = { liveClient.endSession() },
+            onSwitchToTextChat = {
+                liveClient.endSession()
+                liveModeActive = false
+            },
+            onConfirmAction = onConfirmAction,
+            onEditAction = onEditAction,
+            onCancelAction = onCancelAction,
+            onUndoAction = onUndoAction,
+            onOpenManual = {
+                liveClient.endSession()
+                liveModeActive = false
+                onOpenManualEntry()
+            },
+            onBack = {
+                liveClient.endSession()
+                liveModeActive = false
+                onBack()
+            },
+        )
+        return
     }
 
     val listState = rememberLazyListState()
@@ -330,17 +421,9 @@ fun HisabAiAgentScreen(
                 }
 
                 Surface(
-                    onClick = {
-                        if (voicePanelOpen) {
-                            voiceController.cancelListening()
-                            voiceController.stopSpeaking()
-                            voicePanelOpen = false
-                        } else {
-                            startVoiceCapture()
-                        }
-                    },
+                    onClick = { openLiveVoice() },
                     shape = CircleShape,
-                    color = if (voicePanelOpen) extra.primarySoft else Color.Transparent,
+                    color = extra.primarySoft,
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("ai_voice_mode_toggle"),
@@ -348,8 +431,8 @@ fun HisabAiAgentScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Outlined.Mic,
-                            contentDescription = aiStrings.voiceModeTitle,
-                            tint = if (voicePanelOpen) extra.primary else extra.textSecondary,
+                            contentDescription = aiStrings.liveVoiceTitle,
+                            tint = extra.primary,
                             modifier = Modifier.size(22.dp),
                         )
                     }
@@ -414,6 +497,7 @@ fun HisabAiAgentScreen(
                             retryEnabled = !session.isProcessing,
                             onRetry = { onRetryMessage(msg.id) },
                             onConfirm = { onConfirmAction(msg.id) },
+                            onEdit = { updated -> onEditAction(msg.id, updated) },
                             onCancel = { onCancelAction(msg.id) },
                             onUndo = { onUndoAction(msg.id) },
                             onOpenManual = onOpenManualEntry,
@@ -831,6 +915,7 @@ private fun AiMessageBubble(
     retryEnabled: Boolean,
     onRetry: () -> Unit,
     onConfirm: () -> Unit,
+    onEdit: (AiProposedAction) -> Unit,
     onCancel: () -> Unit,
     onUndo: () -> Unit,
     onOpenManual: () -> Unit,
@@ -944,6 +1029,7 @@ private fun AiMessageBubble(
                             onCancel = onCancel,
                             onUndo = onUndo,
                             onOpenManual = onOpenManual,
+                            onEdit = onEdit,
                         )
                     }
                 }
@@ -951,10 +1037,13 @@ private fun AiMessageBubble(
         }
 
         AiRole.ERROR -> {
-            val isAppCheck = msg.text.contains("App Check", ignoreCase = true)
+            val isConfigOrAuth = msg.text.contains("Supabase", ignoreCase = true) ||
+                msg.text.contains("GEMINI_API_KEY", ignoreCase = true) ||
+                msg.text.contains("sign in", ignoreCase = true) ||
+                msg.text.contains("সাইন ইন", ignoreCase = true)
             val errTitle = when {
-                isAppCheck && isBangla -> "App Check যাচাই প্রয়োজন"
-                isAppCheck -> "App Check verification required"
+                isConfigOrAuth && isBangla -> "সেটআপ বা সাইন ইন প্রয়োজন"
+                isConfigOrAuth -> "Setup or sign-in required"
                 isBangla -> "উত্তর পাওয়া যায়নি"
                 else -> "Couldn't reach Hisab AI"
             }

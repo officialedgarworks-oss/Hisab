@@ -2,31 +2,24 @@ package com.zafa.hisab.data.remote
 
 import android.util.Base64
 import android.util.Log
-import com.google.firebase.Firebase
-import com.google.firebase.storage.FirebaseStorage
-import com.google.firebase.storage.StorageException
-import com.google.firebase.storage.StorageMetadata
-import com.google.firebase.storage.storage
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.tasks.await
 
 private const val TAG = "ProfilePhotoStorage"
 
 /**
- * Abstraction over Firebase Storage avatar persistence for easy unit testing
- * and explicit error/fallback handling when Storage has not yet been enabled.
+ * Abstraction over Supabase Storage avatar persistence for easy unit testing
+ * and explicit fallback handling when Supabase is not configured or offline.
  */
 interface ProfilePhotoStorageClient {
     suspend fun uploadAvatar(uid: String, jpegBytes: ByteArray): Result<String>
     suspend fun deleteAvatar(uid: String): Result<Unit>
 }
 
-class ProfilePhotoStorageRepository(
-    private val storageProvider: () -> FirebaseStorage = { Firebase.storage },
-) : ProfilePhotoStorageClient {
+class ProfilePhotoStorageRepository : ProfilePhotoStorageClient {
 
     companion object {
-        const val MAX_UPLOAD_BYTES = 2 * 1024 * 1024 // Matches storage.rules 2 MB cap
+        const val BUCKET_AVATARS = "avatars"
+        const val MAX_UPLOAD_BYTES = 2 * 1024 * 1024 // Matches Supabase avatars bucket 2 MB cap
 
         fun avatarStoragePath(uid: String): String {
             require(uid.isNotBlank() && !uid.contains('/') && !uid.contains("..")) {
@@ -64,13 +57,12 @@ class ProfilePhotoStorageRepository(
         return try {
             validateUploadPayload(uid, jpegBytes)
             val path = avatarStoragePath(uid)
-            val ref = storageProvider().reference.child(path)
-            val metadata = StorageMetadata.Builder()
-                .setContentType("image/jpeg")
-                .setCacheControl("public, max-age=3600")
-                .build()
-            ref.putBytes(jpegBytes, metadata).await()
-            val rawUrl = ref.downloadUrl.await().toString()
+            val rawUrl = SupabaseClient.storageUpload(
+                bucket = BUCKET_AVATARS,
+                objectPath = path,
+                bytes = jpegBytes,
+                mimeType = "image/jpeg",
+            )
             val versionedUrl = appendCacheBuster(rawUrl, System.currentTimeMillis())
             Result.success(versionedUrl)
         } catch (e: CancellationException) {
@@ -84,18 +76,10 @@ class ProfilePhotoStorageRepository(
     override suspend fun deleteAvatar(uid: String): Result<Unit> {
         return try {
             val path = avatarStoragePath(uid)
-            val ref = storageProvider().reference.child(path)
-            ref.delete().await()
+            SupabaseClient.storageDelete(BUCKET_AVATARS, path)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: StorageException) {
-            if (e.errorCode == StorageException.ERROR_OBJECT_NOT_FOUND) {
-                Result.success(Unit)
-            } else {
-                Log.w(TAG, "Failed to delete avatar for uid=$uid: ${e.message}", e)
-                Result.failure(e)
-            }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to delete avatar for uid=$uid: ${e.message}", e)
             Result.failure(e)

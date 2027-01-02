@@ -1,6 +1,5 @@
 package com.zafa.hisab
 
-import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -8,19 +7,15 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.credentials.exceptions.GetCredentialCancellationException
-import androidx.test.core.app.ApplicationProvider
-import com.zafa.hisab.core.AppCheckProviderMode
 import com.zafa.hisab.core.ExperienceProfile
 import com.zafa.hisab.core.FinancialPeriodWindow
 import com.zafa.hisab.core.MonthlyReport
 import com.zafa.hisab.core.ProfilePictureHelper
-import com.zafa.hisab.core.configureAppCheck
-import com.zafa.hisab.core.lastAppCheckDiagnostic
 import com.zafa.hisab.data.local.UserPreferences
 import com.zafa.hisab.data.remote.AiFinancialSnapshot
 import com.zafa.hisab.data.remote.HisabAiAgent
 import com.zafa.hisab.data.remote.HisabAuthManager
+import com.zafa.hisab.data.remote.SupabaseException
 import com.zafa.hisab.i18n.AppLanguage
 import com.zafa.hisab.i18n.stringsFor
 import com.zafa.hisab.ui.HisabUiState
@@ -48,8 +43,6 @@ class HisabProductionRepairTest {
 
     @get:Rule
     val composeRule = createComposeRule()
-
-    private class FakeAppCheckException(message: String) : RuntimeException(message)
 
     private fun sampleSnapshot(language: AppLanguage = AppLanguage.EN): AiFinancialSnapshot =
         AiFinancialSnapshot(
@@ -92,17 +85,16 @@ class HisabProductionRepairTest {
     }
 
     @Test
-    fun authCancellationClassificationDistinguishesNormalVsConfigErrors() {
-        val normalCancel = HisabAuthManager.classifyCancellationMessage(
-            GetCredentialCancellationException("User cancelled the dialog"),
+    fun authErrorClassificationHandlesSupabaseConfigAndCancellation() {
+        val cancelled = HisabAuthManager.classifySignInError(
+            SupabaseException(400, "access_denied"),
         )
-        assertTrue(normalCancel.contains("cancelled", ignoreCase = true))
-        assertFalse(normalCancel.contains("SHA-1", ignoreCase = true))
+        assertTrue(cancelled.contains("cancelled", ignoreCase = true))
 
-        val configCancel = HisabAuthManager.classifyCancellationMessage(
-            GetCredentialCancellationException("[28444] Developer console is not set up correctly"),
+        val unconfigured = HisabAuthManager.classifySignInError(
+            SupabaseException(0, "missing", "SUPABASE_NOT_CONFIGURED"),
         )
-        assertTrue(configCancel.contains("SHA-1", ignoreCase = true))
+        assertTrue(unconfigured.contains("SUPABASE_URL"))
     }
 
     @Test
@@ -124,31 +116,55 @@ class HisabProductionRepairTest {
     }
 
     @Test
-    fun isAppCheckErrorWalksNestedCauseChainAndDetectsAppCheckClass() {
+    fun isSupabaseConfigOrAuthErrorWalksNestedCauseChain() {
         val deep = RuntimeException(
             "Top wrapper",
             IllegalStateException(
                 "Middle wrapper",
-                IllegalArgumentException("Firebase App Check token is invalid."),
+                SupabaseException(401, "Sign in required.", "AUTH_REQUIRED"),
             ),
         )
-        assertTrue(HisabAiAgent.isAppCheckError(deep))
+        assertTrue(HisabAiAgent.isSupabaseConfigOrAuthError(deep))
 
-        val byClassName = FakeAppCheckException("Forbidden request")
-        assertTrue(HisabAiAgent.isAppCheckError(byClassName))
+        assertTrue(
+            HisabAiAgent.isSupabaseConfigOrAuthError(
+                SupabaseException(0, "missing", "SUPABASE_NOT_CONFIGURED"),
+            ),
+        )
 
-        assertFalse(HisabAiAgent.isAppCheckError(RuntimeException("Socket timeout waiting for server")))
-        assertFalse(HisabAiAgent.isAppCheckError(IllegalStateException("Network unavailable")))
+        assertFalse(HisabAiAgent.isSupabaseConfigOrAuthError(RuntimeException("Socket timeout waiting for server")))
+        assertFalse(HisabAiAgent.isSupabaseConfigOrAuthError(IllegalStateException("Network unavailable")))
     }
 
     @Test
     fun classifyAiErrorMessageHandlesAllErrorClassesInEnglishAndBangla() {
-        val appCheckErr = RuntimeException("Firebase App Check token is invalid.")
-        val appCheckEn = HisabAiAgent.classifyAiErrorMessage(appCheckErr, isBn = false, fallback = "fb")
-        val appCheckBn = HisabAiAgent.classifyAiErrorMessage(appCheckErr, isBn = true, fallback = "fb")
-        assertTrue(appCheckEn.contains("App Check", ignoreCase = true))
-        assertTrue(appCheckEn.contains("Manage debug tokens", ignoreCase = true))
-        assertTrue(appCheckBn.contains("App Check"))
+        val configErr = SupabaseException(0, "Supabase is not configured", "SUPABASE_NOT_CONFIGURED")
+        val configEn = HisabAiAgent.classifyAiErrorMessage(configErr, isBn = false, fallback = "fb")
+        val configBn = HisabAiAgent.classifyAiErrorMessage(configErr, isBn = true, fallback = "fb")
+        assertTrue(configEn.contains("SUPABASE_URL", ignoreCase = true))
+        assertTrue(configBn.contains("SUPABASE_URL"))
+
+        val authErr = SupabaseException(401, "Sign in required.", "AUTH_REQUIRED")
+        assertTrue(
+            HisabAiAgent.classifyAiErrorMessage(authErr, isBn = false, fallback = "fb")
+                .contains("sign in", ignoreCase = true),
+        )
+        assertTrue(
+            HisabAiAgent.classifyAiErrorMessage(authErr, isBn = true, fallback = "fb")
+                .contains("সাইন ইন"),
+        )
+
+        val missingKey = SupabaseException(500, "Missing GEMINI_API_KEY secret")
+        assertTrue(
+            HisabAiAgent.classifyAiErrorMessage(missingKey, isBn = false, fallback = "fb")
+                .contains("GEMINI_API_KEY"),
+        )
+
+        val missingFn = SupabaseException(404, "Function not found")
+        assertTrue(
+            HisabAiAgent.classifyAiErrorMessage(missingFn, isBn = false, fallback = "fb")
+                .contains("hisab-ai"),
+        )
 
         val timeoutEn = HisabAiAgent.classifyAiErrorMessage(
             RuntimeException("Request timeout deadline exceeded"),
@@ -165,7 +181,7 @@ class HisabProductionRepairTest {
         assertTrue(quotaBn.contains("সীমা"))
 
         val netEn = HisabAiAgent.classifyAiErrorMessage(
-            RuntimeException("Unable to resolve host generativelanguage.googleapis.com"),
+            RuntimeException("Unable to resolve host demo.supabase.co"),
             isBn = false,
             fallback = "fb",
         )
@@ -217,17 +233,6 @@ class HisabProductionRepairTest {
             retryQuery = "Summarize my spending",
         )
         assertEquals("Summarize my spending", errMsg.retryQuery)
-    }
-
-    @Test
-    fun configureAppCheckRecordsDiagnosticStateWithoutCrashing() {
-        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
-        configureAppCheck(ctx, Intent())
-        val diag = lastAppCheckDiagnostic
-        assertEquals(
-            if (BuildConfig.DEBUG) AppCheckProviderMode.DEBUG else AppCheckProviderMode.RELEASE,
-            diag.mode,
-        )
     }
 
     @Test

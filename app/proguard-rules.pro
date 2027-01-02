@@ -4,19 +4,18 @@
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 -renamesourcefileattribute SourceFile
 
-# Preserve @Keep annotated classes and members (including CloudTransactionDoc & social Firestore POJOs)
+# Preserve @Keep annotated classes and members (including CloudTransactionDoc & social Supabase DTOs)
 -keep class androidx.annotation.Keep
 -keep @androidx.annotation.Keep class * { *; }
 -keepclassmembers class * {
     @androidx.annotation.Keep *;
 }
 
-# Preserve Firestore POJO fields & no-arg constructors for toObject()/toObjects()
+# Preserve data/remote model classes and constructors
 -keepclassmembers class com.zafa.hisab.data.remote.** {
     <fields>;
     <init>(...);
 }
--keep @com.google.firebase.firestore.IgnoreExtraProperties class * { *; }
 
 # Preserve Room Database, Entities, and DAOs
 -keep class * extends androidx.room.RoomDatabase

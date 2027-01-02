@@ -52,7 +52,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.zafa.hisab.core.CsvParsedRow
 import com.zafa.hisab.core.ExperienceProfile
 import com.zafa.hisab.core.SupportedCurrency
@@ -87,7 +86,7 @@ import com.zafa.hisab.ui.theme.HisabSpacing
 import com.zafa.hisab.ui.theme.LocalHisabExtraColors
 import com.zafa.hisab.ui.theme.LocalReducedMotion
 import com.zafa.hisab.ui.theme.ThemeMode
-import com.google.firebase.auth.FirebaseUser
+import com.zafa.hisab.data.remote.HisabUser
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -106,7 +105,7 @@ fun SettingsScreen(
     onSetPin: (String) -> Unit,
     onRemovePin: () -> Unit,
     onSaveAccount: (AccountEntity) -> Unit,
-    onGoogleSignedIn: (FirebaseUser) -> Unit,
+    onGoogleSignedIn: (HisabUser) -> Unit,
     onSignOutComplete: () -> Unit,
     onSyncNow: () -> Unit,
     onDeleteAllData: () -> Unit,
@@ -166,7 +165,6 @@ fun SettingsScreen(
     val reduced = LocalReducedMotion.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
 
     var biometricNote by remember { mutableStateOf<String?>(null) }
     var showPinDialog by remember { mutableStateOf(false) }
@@ -693,7 +691,7 @@ fun SettingsScreen(
                 showDeleteConfirm = false
                 scope.launch {
                     onDeleteAllData()
-                    HisabAuthManager.signOut(credentialManager)
+                    HisabAuthManager.signOut(context)
                     onSignOutComplete()
                 }
             },

@@ -57,7 +57,8 @@ import com.zafa.hisab.ui.ai.AiProposedAction
 import com.zafa.hisab.ui.ai.AiRole
 import com.zafa.hisab.ui.ai.AiUndoRecord
 import com.zafa.hisab.data.remote.AuthSyncTracker
-import com.zafa.hisab.data.remote.FirestoreSyncRepository
+import com.zafa.hisab.data.remote.SupabaseSyncRepository
+import com.zafa.hisab.data.remote.HisabUser
 import com.zafa.hisab.data.remote.FriendRequestDoc
 import com.zafa.hisab.data.remote.HisabAuthManager
 import com.zafa.hisab.data.remote.MonitoringGrantDoc
@@ -79,9 +80,7 @@ import com.zafa.hisab.notifications.HisabNotificationChannels
 import com.zafa.hisab.notifications.HisabNotifier
 import com.zafa.hisab.notifications.NotificationConstants
 import com.zafa.hisab.notifications.ReminderScheduler
-import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -99,7 +98,6 @@ import com.zafa.hisab.ui.theme.AccentPreset
 import com.zafa.hisab.ui.theme.HisabFontId
 import com.zafa.hisab.ui.theme.HisabThemeId
 import com.zafa.hisab.ui.theme.ThemeMode
-import com.google.firebase.auth.FirebaseUser
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -150,7 +148,7 @@ data class HisabUiState(
     val insights: List<InsightItem> = emptyList(),
     val monthlyReports: List<MonthlyReport> = emptyList(),
     val monthlySnapshots: List<MonthlyReportSnapshotEntity> = emptyList(),
-    val currentUser: FirebaseUser? = null,
+    val currentUser: HisabUser? = null,
     val isPinUnlocked: Boolean = false,
     val isSyncing: Boolean = false,
     val syncError: String? = null,
@@ -271,7 +269,7 @@ private data class PlanDataBundle(
 )
 
 private data class MetaState(
-    val user: FirebaseUser? = HisabAuthManager.currentUser,
+    val user: HisabUser? = HisabAuthManager.currentUser,
     val pinUnlocked: Boolean = false,
     val isSyncing: Boolean = false,
     val syncError: String? = null,
@@ -294,7 +292,7 @@ private data class MetaState(
 class HisabViewModel(
     private val repository: HisabRepository,
     private val prefsRepo: PreferencesRepository,
-    private val cloudSync: FirestoreSyncRepository,
+    private val cloudSync: SupabaseSyncRepository,
     private val rewardedAdController: RewardedAdController? = null,
     private val socialRepo: SocialRepository? = null,
     private val friendReminderRepo: FriendReminderRepository? = null,
@@ -776,7 +774,7 @@ class HisabViewModel(
 
     // Auth Actions
     fun onAuthStateChanged(
-        user: FirebaseUser?,
+        user: HisabUser?,
         freshGooglePhotoUrl: String? = user?.uid?.let { HisabAuthManager.lastCredentialPhotoUrlFor(it) }
             ?: HisabAuthManager.lastCredentialPhotoUrl,
     ) {
@@ -807,7 +805,6 @@ class HisabViewModel(
                     prefsRepo.setGuestMode(false)
                     ensureHisabIdClaimed()
                     refreshSocialState()
-                    syncFcmTokenIfSignedIn()
                     syncIncomingFriendReminders()
                 }
             }
@@ -871,7 +868,7 @@ class HisabViewModel(
                                 .onFailure { uploadErr ->
                                     android.util.Log.w(
                                         "HisabViewModel",
-                                        "Firebase Storage avatar upload unavailable; keeping local compressed avatar (${uploadErr.message})",
+                                        "Supabase Storage avatar upload unavailable; keeping local compressed avatar (${uploadErr.message})",
                                     )
                                 }
                         }
@@ -982,7 +979,7 @@ class HisabViewModel(
                 deepLinkEntityId = req.id,
                 senderUid = req.fromUid,
                 senderName = senderName,
-                createdAtMillis = req.createdAt?.toDate()?.time ?: System.currentTimeMillis(),
+                createdAtMillis = req.createdAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
                 dedupeKey = "friend_req_${req.id}",
             )
             val inserted = repository.insertNotification(entity)
@@ -1392,16 +1389,7 @@ class HisabViewModel(
     }
 
     fun syncFcmTokenIfSignedIn() {
-        val uid = metaState.value.user?.uid ?: return
-        val repo = friendReminderRepo ?: return
-        viewModelScope.launch {
-            runCatching {
-                val token = FirebaseMessaging.getInstance().token.await()
-                if (!token.isNullOrBlank()) {
-                    repo.registerFcmToken(uid, token)
-                }
-            }
-        }
+        // Push tokens are not used with Supabase; friend reminders sync via WorkManager and foreground refresh.
     }
 
     fun syncIncomingFriendReminders() {
@@ -1625,6 +1613,10 @@ class HisabViewModel(
 
     private var aiAgentJob: kotlinx.coroutines.Job? = null
 
+    private val confirmedIdempotencyKeys = mutableSetOf<String>()
+
+    fun buildLiveAiSnapshot(): AiFinancialSnapshot = buildAiSnapshot(uiState.value)
+
     private fun buildAiSnapshot(current: HisabUiState): AiFinancialSnapshot = AiFinancialSnapshot(
         currencyCode = current.prefs.defaultCurrency,
         language = current.prefs.language,
@@ -1644,6 +1636,9 @@ class HisabViewModel(
         budgetAnalysis = current.deterministicBudgetAnalysis,
         nowMillis = current.clockNowMillis,
         timeZone = TimeZone.getTimeZone(current.timeZoneId),
+        accountBalances = current.accountBalances,
+        budgetMetricsMap = current.budgetMetricsMap,
+        monthlyReports = current.monthlyReports,
     )
 
     private var activeAiRequestId: Long = 0L
@@ -1744,7 +1739,12 @@ class HisabViewModel(
                     needsClarification = parsed.needsClarification,
                     highlights = parsed.highlights,
                     categorySummary = parsed.categorySummary,
-                    pendingAction = parsed.proposedAction?.let { AiPendingActionCard(action = it) },
+                    pendingAction = parsed.proposedAction?.let {
+                        AiPendingActionCard(
+                            action = it,
+                            idempotencyKey = "act_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                        )
+                    },
                     modelUsed = parsed.modelUsed,
                 )
                 val curAi = metaState.value.aiAgentState
@@ -1792,6 +1792,9 @@ class HisabViewModel(
         val targetMsg = curAi.messages.firstOrNull { it.id == messageId } ?: return
         val card = targetMsg.pendingAction ?: return
         if (card.status != AiActionStatus.PENDING && card.status != AiActionStatus.FAILED) return
+        if (card.idempotencyKey.isNotBlank() && card.idempotencyKey in confirmedIdempotencyKeys) {
+            return
+        }
 
         updateAiActionCard(messageId) { it.copy(status = AiActionStatus.SAVING, errorMessage = null) }
 
@@ -1900,6 +1903,38 @@ class HisabViewModel(
                         AiUndoRecord.DeleteCreatedGoal(goal.id)
                     }
 
+                    is AiProposedAction.CreateDebt -> {
+                        require(act.amountMinor > 0L) { "Amount must be greater than zero." }
+                        require(act.personName.isNotBlank()) { "Person name is required." }
+                        require(act.direction == "LENT" || act.direction == "BORROWED") { "Invalid debt direction." }
+                        val debt = DebtEntity(
+                            id = "debt_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                            personName = act.personName.trim(),
+                            direction = act.direction,
+                            originalMinor = act.amountMinor,
+                            remainingMinor = act.amountMinor,
+                            currency = act.currency,
+                            dueDateMillis = act.dueDateMillis,
+                            notes = act.notes,
+                            settled = false,
+                        )
+                        repository.saveDebt(debt)
+                        AiUndoRecord.DeleteCreatedDebt(debt.id)
+                    }
+
+                    is AiProposedAction.ContributeSavingsGoal -> {
+                        require(act.addAmountMinor > 0L) { "Contribution must be greater than zero." }
+                        val existing = uiState.value.goals.firstOrNull { it.id == act.targetGoalId }
+                            ?: throw IllegalStateException("Original savings goal no longer exists.")
+                        val newSaved = existing.savedMinor + act.addAmountMinor
+                        val updated = existing.copy(
+                            savedMinor = newSaved,
+                            completed = newSaved >= existing.targetMinor,
+                        )
+                        repository.saveGoal(updated)
+                        AiUndoRecord.RestoreSavingsGoal(existing)
+                    }
+
                     is AiProposedAction.CreateBill -> {
                         val bill = RecurringBillEntity(
                             id = "bill_${UUID.randomUUID().toString().replace("-", "").take(12)}",
@@ -1914,8 +1949,14 @@ class HisabViewModel(
                             active = true,
                         )
                         repository.saveBill(bill)
+                        appContext?.let { ctx ->
+                            ReminderScheduler.enqueueImmediateCheck(ctx, includeDailyEntry = false)
+                        }
                         AiUndoRecord.DeleteCreatedBill(bill.id)
                     }
+                }
+                if (card.idempotencyKey.isNotBlank()) {
+                    confirmedIdempotencyKeys.add(card.idempotencyKey)
                 }
                 updateAiActionCard(messageId) {
                     it.copy(status = AiActionStatus.SAVED, errorMessage = null, undoRecord = undo)
@@ -1954,7 +1995,9 @@ class HisabViewModel(
                     is AiUndoRecord.RestoreEditedTx -> repository.saveTransaction(undo.previous)
                     is AiUndoRecord.DeleteCreatedBudget -> repository.deleteBudget(undo.budgetId)
                     is AiUndoRecord.RestoreEditedBudget -> repository.saveBudget(undo.previous)
+                    is AiUndoRecord.DeleteCreatedDebt -> repository.deleteDebt(undo.debtId)
                     is AiUndoRecord.DeleteCreatedGoal -> repository.deleteGoal(undo.goalId)
+                    is AiUndoRecord.RestoreSavingsGoal -> repository.saveGoal(undo.previous)
                     is AiUndoRecord.DeleteCreatedBill -> repository.deleteBill(undo.billId)
                 }
                 updateAiActionCard(messageId) { it.copy(status = AiActionStatus.UNDONE, undoRecord = null) }
@@ -1972,9 +2015,34 @@ class HisabViewModel(
         }
     }
 
+    fun updatePendingAiAction(messageId: String, updatedAction: AiProposedAction) {
+        updateAiActionCard(messageId) { card ->
+            if (card.status == AiActionStatus.PENDING || card.status == AiActionStatus.FAILED) {
+                card.copy(action = updatedAction, errorMessage = null)
+            } else card
+        }
+    }
+
+    fun stageLiveProposedAction(card: AiPendingActionCard, summaryText: String): String {
+        val msgId = "ai_lv_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val msg = AiChatMessage(
+            id = msgId,
+            role = AiRole.ASSISTANT,
+            text = summaryText,
+            fromVoice = true,
+            pendingAction = card,
+        )
+        val curAi = metaState.value.aiAgentState
+        metaState.value = metaState.value.copy(
+            aiAgentState = curAi.copy(messages = curAi.messages + msg),
+        )
+        return msgId
+    }
+
     fun clearAiConversation() {
         activeAiRequestId++
         aiAgentJob?.cancel()
+        confirmedIdempotencyKeys.clear()
         metaState.value = metaState.value.copy(aiAgentState = AiAgentSessionState())
     }
 
@@ -2648,7 +2716,7 @@ class HisabViewModel(
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val appCtx = context.applicationContext
                 val db = HisabDatabase.getInstance(appCtx)
-                val cloud = FirestoreSyncRepository(appCtx)
+                val cloud = SupabaseSyncRepository(appCtx)
                 val sharedRemote = SharedGroupsRemoteRepository(appCtx)
                 val repo = HisabRepository(db.hisabDao(), cloud, sharedRemote)
                 val prefs = PreferencesRepository(appCtx)

@@ -68,7 +68,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.zafa.hisab.core.AccountFormController
 import com.zafa.hisab.core.AccountNameValidationError
 import com.zafa.hisab.core.ExperienceProfile
@@ -99,7 +98,8 @@ import com.zafa.hisab.ui.theme.LocalHisabExtraColors
 import com.zafa.hisab.ui.theme.LocalReducedMotion
 import com.zafa.hisab.ui.theme.ThemeMode
 import com.zafa.hisab.ui.ProfileInitProgressState
-import com.google.firebase.auth.FirebaseUser
+import com.zafa.hisab.data.remote.HisabUser
+import com.zafa.hisab.ui.components.SupabaseAuthPanel
 import kotlinx.coroutines.CoroutineScope
 
 enum class OnboardingStep(val order: Int) {
@@ -133,7 +133,7 @@ fun OnboardingScreen(
     onLanguageChange: (AppLanguage) -> Unit,
     onCurrencyChange: (String) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
-    onGoogleSignedIn: (FirebaseUser) -> Unit,
+    onGoogleSignedIn: (HisabUser) -> Unit,
     onFinish: (guestMode: Boolean, startingAccountType: String) -> Unit,
     onProfileSelected: (ExperienceProfile) -> Unit = {},
     initialStep: Int = 0,
@@ -148,7 +148,6 @@ fun OnboardingScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val effectiveAuthScope = authScope ?: scope
-    val credentialManager = remember { CredentialManager.create(context) }
     val extra = LocalHisabExtraColors.current
     val reduced = LocalReducedMotion.current
     val onboardingStrings = remember(strings.language) { onboardingStringsFor(strings.language) }
@@ -497,34 +496,17 @@ fun OnboardingScreen(
                                 authMessageIsError = authMessageIsError,
                                 onThemeChange = onThemeChange,
                                 onAccountFormChange = { startingAccountForm = it },
-                                onGoogleSignInClick = { startArg ->
-                                    if (isSigningIn || googleFinishTriggered) return@SignInFinishStep
-                                    isSigningIn = true
-                                    authError = null
-                                    authMessageIsError = false
-                                    HisabAuthManager.launchGoogleSignIn(
-                                        context = context,
-                                        credentialManager = credentialManager,
-                                        scope = effectiveAuthScope,
-                                        onAuthSuccess = { user ->
-                                            isSigningIn = false
-                                            if (googleFinishTriggered) return@launchGoogleSignIn
-                                            googleFinishTriggered = true
-                                            onProfileSelected(selectedProfile)
-                                            onGoogleSignedIn(user)
-                                            onFinish(false, startArg)
-                                        },
-                                        onAuthError = { err ->
-                                            isSigningIn = false
-                                            authError = err
-                                            authMessageIsError = true
-                                        },
-                                        onAuthCancelled = { msg ->
-                                            isSigningIn = false
-                                            authError = msg
-                                            authMessageIsError = false
-                                        },
-                                    )
+                                onBusyChange = { isSigningIn = it },
+                                onAuthMessage = { msg, isErr ->
+                                    authError = msg
+                                    authMessageIsError = isErr
+                                },
+                                onSignedIn = { user, startArg ->
+                                    if (googleFinishTriggered) return@SignInFinishStep
+                                    googleFinishTriggered = true
+                                    onProfileSelected(selectedProfile)
+                                    onGoogleSignedIn(user)
+                                    onFinish(false, startArg)
                                 },
                                 onGuestClick = { startArg ->
                                     if (isSigningIn || googleFinishTriggered) return@SignInFinishStep
@@ -555,16 +537,13 @@ private fun SignInFinishStep(
     authMessageIsError: Boolean,
     onThemeChange: (ThemeMode) -> Unit,
     onAccountFormChange: (com.zafa.hisab.core.AccountFormState) -> Unit,
-    onGoogleSignInClick: (String) -> Unit,
+    onBusyChange: (Boolean) -> Unit,
+    onAuthMessage: (String?, Boolean) -> Unit,
+    onSignedIn: (HisabUser, String) -> Unit,
     onGuestClick: (String) -> Unit,
 ) {
-    val context = LocalContext.current
     val extra = LocalHisabExtraColors.current
     val pCfg = ExperienceProfileCatalog.configFor(selectedProfile)
-    val apkSha1 = remember(context, authError) {
-        if (authError != null) HisabAuthManager.getAppSigningSha1(context) else null
-    }
-    var sha1Copied by remember(apkSha1) { mutableStateOf(false) }
 
     fun resolveStartingAccountArgument(): String? {
         if (startingAccountForm.selectedType.isPreset) {
@@ -779,76 +758,19 @@ private fun SignInFinishStep(
             }
         }
 
-        authError?.let { msg ->
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                HisabText(
-                    text = msg,
-                    color = if (authMessageIsError) extra.expense else extra.textSecondary,
-                    style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (!apkSha1.isNullOrBlank()) {
-                    Surface(
-                        onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("Hisab APK SHA-1", apkSha1))
-                            sha1Copied = true
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        color = extra.subtleSurface,
-                        border = BorderStroke(1.dp, extra.border),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("onboarding_copy_sha1_btn"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (sha1Copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                                contentDescription = if (sha1Copied) "SHA-1 copied" else "Copy APK SHA-1 fingerprint",
-                                tint = if (sha1Copied) extra.income else extra.textSecondary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            HisabText(
-                                text = if (sha1Copied) {
-                                    "SHA-1 copied"
-                                } else {
-                                    "Copy APK SHA-1 (${apkSha1.take(11)}…)"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (sha1Copied) extra.income else extra.textSecondary,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        val btnState = when {
-            isSigningIn -> HisabButtonState.LOADING
-            authMessageIsError -> HisabButtonState.ERROR
-            else -> HisabButtonState.IDLE
-        }
-
-        HisabProgressButton(
-            text = strings.continueWithGoogle,
-            state = btnState,
-            errorText = strings.failedRetryLabel,
-            onClick = {
-                val startArg = resolveStartingAccountArgument() ?: return@HisabProgressButton
-                onGoogleSignInClick(startArg)
+        SupabaseAuthPanel(
+            googleButtonText = strings.continueWithGoogle,
+            language = prefs.language,
+            isBusy = isSigningIn,
+            authMessage = authError,
+            authMessageIsError = authMessageIsError,
+            onBusyChange = onBusyChange,
+            onAuthMessage = onAuthMessage,
+            onBeforeGoogleOAuth = { resolveStartingAccountArgument() != null },
+            onSignedIn = { user ->
+                val startArg = resolveStartingAccountArgument() ?: startingAccountForm.selectedType.key
+                onSignedIn(user, startArg)
             },
-            testTag = "google_sign_in_button",
-            modifier = Modifier.fillMaxWidth(),
         )
 
         HisabSecondaryButton(

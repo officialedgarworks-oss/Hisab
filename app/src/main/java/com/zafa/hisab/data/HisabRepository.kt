@@ -23,7 +23,7 @@ import com.zafa.hisab.data.local.SharedGroupMemberEntity
 import com.zafa.hisab.data.local.SharedGroupSettlementEntity
 import com.zafa.hisab.data.local.TransactionEntity
 import com.zafa.hisab.data.local.UserPreferences
-import com.zafa.hisab.data.remote.FirestoreSyncRepository
+import com.zafa.hisab.data.remote.SupabaseSyncRepository
 import com.zafa.hisab.data.remote.HisabAuthManager
 import com.zafa.hisab.data.remote.SharedGroupsRemoteRepository
 import com.zafa.hisab.i18n.EnglishStrings
@@ -35,7 +35,7 @@ import java.util.UUID
 
 class HisabRepository(
     private val dao: HisabDao,
-    private val cloudSync: FirestoreSyncRepository,
+    private val cloudSync: SupabaseSyncRepository,
     private val sharedGroupsRemote: SharedGroupsRemoteRepository? = null,
 ) {
     val accounts: Flow<List<AccountEntity>> = dao.observeAccounts()

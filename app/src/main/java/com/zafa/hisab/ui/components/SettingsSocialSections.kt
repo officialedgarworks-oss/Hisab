@@ -82,7 +82,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.zafa.hisab.core.ExperienceProfile
 import com.zafa.hisab.core.ExperienceProfileCatalog
@@ -100,7 +99,7 @@ import com.zafa.hisab.ui.HisabUiState
 import com.zafa.hisab.ui.theme.HisabMotion
 import com.zafa.hisab.ui.theme.LocalHisabExtraColors
 import com.zafa.hisab.ui.theme.LocalReducedMotion
-import com.google.firebase.auth.FirebaseUser
+import com.zafa.hisab.data.remote.HisabUser
 import kotlinx.coroutines.launch
 
 @Composable
@@ -110,7 +109,7 @@ fun ProfileAndHisabIdCard(
     onPickProfilePhotoUri: (Uri) -> Unit,
     onRemoveProfilePhoto: () -> Unit,
     onClaimHisabId: () -> Unit,
-    onGoogleSignedIn: (FirebaseUser) -> Unit,
+    onGoogleSignedIn: (HisabUser) -> Unit,
     onSignOutComplete: () -> Unit,
     onSyncNow: () -> Unit,
     onSelectPreviewProfile: (ExperienceProfile) -> Unit,
@@ -118,14 +117,14 @@ fun ProfileAndHisabIdCard(
     val s = state.strings
     val extra = LocalHisabExtraColors.current
     val reduced = LocalReducedMotion.current
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
+    val context = LocalContext.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
     var isSigningIn by remember { mutableStateOf(false) }
     var authError by rememberSaveable { mutableStateOf<String?>(null) }
+    var authMessageIsError by rememberSaveable { mutableStateOf(false) }
     var copiedBanner by remember { mutableStateOf(false) }
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember(state.effectiveDisplayName) { mutableStateOf(state.effectiveDisplayName) }
@@ -327,7 +326,7 @@ fun ProfileAndHisabIdCard(
                         isSigningIn = false
                         authError = null
                         scope.launch {
-                            HisabAuthManager.signOut(credentialManager)
+                            HisabAuthManager.signOut(context)
                             onSignOutComplete()
                         }
                     },
@@ -335,30 +334,18 @@ fun ProfileAndHisabIdCard(
                 )
             }
         } else {
-            if (authError != null) {
-                HisabText(authError.orEmpty(), color = extra.expense, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(8.dp))
-            }
-            HisabPrimaryButton(
-                text = s.continueWithGoogle,
-                loading = isSigningIn,
-                onClick = {
-                    if (isSigningIn) return@HisabPrimaryButton
-                    isSigningIn = true
-                    authError = null
-                    HisabAuthManager.launchGoogleSignIn(
-                        context = context,
-                        credentialManager = credentialManager,
-                        scope = scope,
-                        onAuthSuccess = { u -> isSigningIn = false; onGoogleSignedIn(u) },
-                        onAuthError = { err -> isSigningIn = false; authError = err },
-                        onAuthCancelled = { msg ->
-                            isSigningIn = false
-                            authError = msg
-                        },
-                    )
+            SupabaseAuthPanel(
+                googleButtonText = s.continueWithGoogle,
+                language = state.prefs.language,
+                isBusy = isSigningIn,
+                authMessage = authError,
+                authMessageIsError = authMessageIsError,
+                onBusyChange = { isSigningIn = it },
+                onAuthMessage = { msg, isErr ->
+                    authError = msg
+                    authMessageIsError = isErr
                 },
-                modifier = Modifier.fillMaxWidth(),
+                onSignedIn = onGoogleSignedIn,
             )
         }
 

@@ -14,7 +14,6 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.google.firebase.FirebaseApp
 import com.zafa.hisab.core.AccountFormController
 import com.zafa.hisab.core.AccountNameValidationError
 import com.zafa.hisab.core.HisabAccountType
@@ -24,7 +23,7 @@ import com.zafa.hisab.data.local.DefaultSeedData
 import com.zafa.hisab.data.local.HisabDatabase
 import com.zafa.hisab.data.local.TransactionEntity
 import com.zafa.hisab.data.local.UserPreferences
-import com.zafa.hisab.data.remote.FirestoreSyncRepository
+import com.zafa.hisab.data.remote.SupabaseSyncRepository
 import com.zafa.hisab.i18n.AppLanguage
 import com.zafa.hisab.i18n.BanglaStrings
 import com.zafa.hisab.i18n.EnglishStrings
@@ -233,15 +232,12 @@ class HisabAccountNamingTest {
     @Test
     fun repositoryAndSeedPreservesExistingAccountsTransactionsAndSupportsAllStartingTypes() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
-        }
         val db = Room.inMemoryDatabaseBuilder(context, HisabDatabase::class.java)
             .allowMainThreadQueries()
             .build()
         try {
             val dao = db.hisabDao()
-            val repo = HisabRepository(dao, FirestoreSyncRepository(context))
+            val repo = HisabRepository(dao, SupabaseSyncRepository(context))
 
             // Pre-seed initial data + real user balance and transaction
             repo.ensureSeeded("BDT", "CASH", EnglishStrings)

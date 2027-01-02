@@ -8,18 +8,24 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
-import androidx.credentials.exceptions.GetCredentialUnknownException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
-import com.google.firebase.FirebaseNetworkException
 import com.zafa.hisab.core.ProfilePictureHelper
 import com.zafa.hisab.data.local.UserPreferences
+import com.zafa.hisab.data.remote.AuthSessionStatus
 import com.zafa.hisab.data.remote.AuthSyncTracker
+import com.zafa.hisab.data.remote.GoogleSignInNonce
 import com.zafa.hisab.data.remote.HisabAuthManager
+import com.zafa.hisab.data.remote.HisabUser
+import com.zafa.hisab.data.remote.SupabaseClient
+import com.zafa.hisab.data.remote.SupabaseException
+import com.zafa.hisab.data.remote.SupabaseTimestamp
 import com.zafa.hisab.ui.HisabUiState
 import com.zafa.hisab.ui.components.HisabAvatar
 import com.zafa.hisab.ui.theme.HisabTheme
 import com.zafa.hisab.ui.theme.ThemeMode
+import org.json.JSONObject
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -66,79 +72,73 @@ class HisabGoogleAuthAndAvatarTest {
         assertTrue(tracker.markSyncedIfNew("uid_2"))
     }
 
-    // --- Google Sign-In error & cancellation classification ---
+    // --- Supabase Auth & Credential Manager error classification ---
 
     @Test
-    fun classifySignInErrorHandlesCancellationAndOAuthConfigCodes() {
-        val msg = HisabAuthManager.classifySignInError(
+    fun classifySignInErrorHandlesSupabaseConfigAuthAndNetworkCases() {
+        val unconfigured = HisabAuthManager.classifySignInError(
+            SupabaseException(0, "missing", "SUPABASE_NOT_CONFIGURED"),
+        )
+        assertTrue(unconfigured.contains("SUPABASE_URL"))
+        assertTrue(unconfigured.contains("SUPABASE_ANON_KEY"))
+
+        val missingWebClient = HisabAuthManager.classifySignInError(
+            SupabaseException(0, "missing", "GOOGLE_WEB_CLIENT_ID_MISSING"),
+        )
+        assertTrue(missingWebClient.contains("GOOGLE_WEB_CLIENT_ID"))
+
+        val expired = HisabAuthManager.classifySignInError(
+            SupabaseException(401, "expired", "SESSION_EXPIRED"),
+        )
+        assertTrue(expired.contains("expired", ignoreCase = true))
+
+        val invalidCreds = HisabAuthManager.classifySignInError(
+            SupabaseException(400, "Invalid login credentials", "invalid_credentials"),
+        )
+        assertTrue(invalidCreds.contains("Invalid email or password", ignoreCase = true))
+
+        val unconfirmed = HisabAuthManager.classifySignInError(
+            SupabaseException(400, "Email not confirmed", "email_not_confirmed"),
+        )
+        assertTrue(unconfirmed.contains("verify your email", ignoreCase = true))
+
+        val alreadyExists = HisabAuthManager.classifySignInError(
+            SupabaseException(422, "User already registered", "user_already_exists"),
+        )
+        assertTrue(alreadyExists.contains("already exists", ignoreCase = true))
+
+        val providerDisabled = HisabAuthManager.classifySignInError(
+            SupabaseException(400, "Unsupported provider: provider is not enabled"),
+        )
+        assertTrue(providerDisabled.contains("not enabled", ignoreCase = true))
+
+        val normalCancel = HisabAuthManager.classifySignInError(
             GetCredentialCancellationException("User dismissed"),
         )
-        assertTrue(msg.contains("cancelled", ignoreCase = true))
-        assertFalse(msg.contains("SHA-1", ignoreCase = true))
+        assertTrue(normalCancel.contains("cancelled", ignoreCase = true))
+        assertFalse(normalCancel.contains("SHA-1", ignoreCase = true))
 
-        val canceled16 = HisabAuthManager.classifySignInError(
-            GetCredentialCancellationException("16: Caller canceled"),
+        val configCancel = HisabAuthManager.classifySignInError(
+            GetCredentialCancellationException("[28444] Developer console is not set up correctly"),
         )
-        assertTrue(canceled16.contains("cancelled", ignoreCase = true))
-        assertFalse(canceled16.contains("SHA-1", ignoreCase = true))
+        assertTrue(configCancel.contains("SHA-1", ignoreCase = true))
+        assertTrue(configCancel.contains("com.zafa.hisab"))
 
-        listOf(
-            "[28444] Developer console is not set up correctly",
-            "12500: A non-recoverable sign in failure occurred",
-            "10: DEVELOPER_ERROR",
-            "Caller not whitelisted to call this API",
-            "Signature mismatch for calling package",
-            "App is misconfigured in developer console",
-            "[16] Account reauth failed.",
-            "Invalid certificate hash",
-        ).forEach { errText ->
-            val classifiedCancel = HisabAuthManager.classifySignInError(
-                GetCredentialCancellationException(errText),
-                signingSha1 = "AA:BB:CC:DD",
-            )
-            assertTrue("Expected SHA-1 guidance for '$errText', got: $classifiedCancel", classifiedCancel.contains("SHA-1", ignoreCase = true))
-            assertTrue("Expected APK SHA-1 value for '$errText', got: $classifiedCancel", classifiedCancel.contains("AA:BB:CC:DD"))
-        }
+        val noCred = HisabAuthManager.classifySignInError(NoCredentialException("None"))
+        assertTrue(noCred.contains("No Google account", ignoreCase = true))
 
-        val normalWithSha = HisabAuthManager.classifySignInError(
-            GetCredentialCancellationException("User dismissed"),
-            signingSha1 = "AA:BB:CC:DD",
-        )
-        assertFalse(normalWithSha.contains("SHA-1", ignoreCase = true))
-    }
-
-    @Test
-    fun classifySignInErrorHandlesNoCredentialAndProviderConfigErrors() {
-        val noCredMsg = HisabAuthManager.classifySignInError(NoCredentialException("None"))
-        assertTrue(noCredMsg.contains("No Google account", ignoreCase = true))
-
-        val configMsg = HisabAuthManager.classifySignInError(
+        val providerConfigErr = HisabAuthManager.classifySignInError(
             GetCredentialProviderConfigurationException("Provider missing"),
         )
-        assertTrue(configMsg.contains("SHA-1", ignoreCase = true))
-    }
+        assertTrue(providerConfigErr.contains("misconfigured", ignoreCase = true))
 
-    @Test
-    fun classifySignInErrorHandlesTokenNetworkDeveloperAndGenericErrors() {
-        val tokenMsg = HisabAuthManager.classifySignInError(
+        val badToken = HisabAuthManager.classifySignInError(
             GoogleIdTokenParsingException(RuntimeException("bad token")),
         )
-        assertTrue(tokenMsg.contains("token", ignoreCase = true))
+        assertTrue(badToken.contains("token", ignoreCase = true))
 
-        val netMsg = HisabAuthManager.classifySignInError(
-            FirebaseNetworkException("No internet"),
-        )
-        assertTrue(netMsg.contains("Network", ignoreCase = true))
-
-        val devErrMsg = HisabAuthManager.classifySignInError(
-            GetCredentialUnknownException("[28444] Developer console is not set up correctly"),
-        )
-        assertTrue(devErrMsg.contains("SHA-1", ignoreCase = true))
-
-        val err12500 = HisabAuthManager.classifySignInError(
-            GetCredentialUnknownException("12500: Sign-in failed"),
-        )
-        assertTrue(err12500.contains("SHA-1", ignoreCase = true))
+        val network = HisabAuthManager.classifySignInError(IOException("Connection reset"))
+        assertTrue(network.contains("Network error", ignoreCase = true))
 
         val fallbackMsg = HisabAuthManager.classifySignInError(
             IllegalStateException("Unexpected boom"),
@@ -146,46 +146,101 @@ class HisabGoogleAuthAndAvatarTest {
         assertEquals("Unexpected boom", fallbackMsg)
     }
 
-    @Test
-    fun launchGoogleSignInDoesNotWedgeSingleFlightWhenScopeIsCancelled() {
-        val activity = org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
-        val credentialManager = androidx.credentials.CredentialManager.create(activity)
-        val cancelledJob = kotlinx.coroutines.Job().apply { cancel() }
-        val cancelledScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main + cancelledJob)
+    // --- Google Sign-In nonce, Web Client ID validation & auth state transitions ---
 
-        var errorCount = 0
-        repeat(2) {
-            HisabAuthManager.launchGoogleSignIn(
-                context = activity,
-                credentialManager = credentialManager,
-                scope = cancelledScope,
-                onAuthSuccess = {},
-                onAuthError = { errorCount++ },
-            )
-        }
-        assertEquals(2, errorCount)
+    @Test
+    fun googleSignInNonceGeneratesUniqueRawAndSha256HexDigest() {
+        val raw1 = GoogleSignInNonce.generateRawNonce()
+        val raw2 = GoogleSignInNonce.generateRawNonce()
+        assertTrue(raw1.length >= 32)
+        assertFalse(raw1 == raw2)
+        assertFalse(raw1.contains("="))
+        assertFalse(raw1.contains("+"))
+        assertFalse(raw1.contains("/"))
+
+        val hash1 = GoogleSignInNonce.hashSha256Hex(raw1)
+        val hash1Repeat = GoogleSignInNonce.hashSha256Hex(raw1)
+        assertEquals(64, hash1.length)
+        assertEquals(hash1, hash1Repeat)
+        assertTrue(hash1.all { it in '0'..'9' || it in 'a'..'f' })
     }
 
     @Test
-    fun defaultWebClientIdResourceMatchesGoogleServicesOAuthWebClient() {
-        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
-        val webClientId = ctx.getString(R.string.default_web_client_id)
-        assertTrue(
-            "Expected valid OAuth Web Client ID ending with .apps.googleusercontent.com, got: $webClientId",
-            webClientId.endsWith(".apps.googleusercontent.com"),
+    fun webClientIdValidationAcceptsRealPatternAndRejectsInvalidValues() {
+        assertTrue(HisabAuthManager.isValidGoogleWebClientId("123456-abc.apps.googleusercontent.com"))
+        assertFalse(HisabAuthManager.isValidGoogleWebClientId(""))
+        assertFalse(HisabAuthManager.isValidGoogleWebClientId("   "))
+        assertFalse(HisabAuthManager.isValidGoogleWebClientId(".apps.googleusercontent.com"))
+        assertFalse(HisabAuthManager.isValidGoogleWebClientId("YOUR_CLIENT_ID.apps.googleusercontent.com"))
+        assertFalse(HisabAuthManager.isValidGoogleWebClientId("not-a-google-client-id"))
+    }
+
+    @Test
+    fun authStateTransitionsTrackLoginProfileAndLogoutCleanly() {
+        try {
+            val testUser = HisabUser(
+                uid = "supabase-uid-1",
+                email = "user@example.com",
+                displayName = "Test User",
+                photoUrl = "https://lh3.googleusercontent.com/a/test=s96-c",
+                isEmailVerified = true,
+            )
+            HisabAuthManager.recordPhoto(testUser.photoUrl, testUser.uid)
+            SupabaseClient.setAuthenticatedUserForState(testUser)
+
+            assertEquals(AuthSessionStatus.AUTHENTICATED, HisabAuthManager.sessionStatus.value)
+            assertEquals("supabase-uid-1", HisabAuthManager.currentUser?.uid)
+            assertEquals(
+                "https://lh3.googleusercontent.com/a/test=s256-c",
+                HisabAuthManager.lastCredentialPhotoUrlFor("supabase-uid-1"),
+            )
+            assertNull(HisabAuthManager.lastCredentialPhotoUrlFor("other-uid"))
+
+            // Simulate logout cleanup
+            HisabAuthManager.clearPhoto()
+            SupabaseClient.setAuthenticatedUserForState(null)
+
+            assertEquals(AuthSessionStatus.NOT_AUTHENTICATED, HisabAuthManager.sessionStatus.value)
+            assertNull(HisabAuthManager.currentUser)
+            assertNull(HisabAuthManager.lastCredentialPhotoUrlFor("supabase-uid-1"))
+        } finally {
+            HisabAuthManager.clearPhoto()
+            SupabaseClient.setAuthenticatedUserForState(null)
+        }
+    }
+
+    @Test
+    fun supabaseTimestampAndJsonHelpersParseValidPayloads() {
+        val parsedMs = SupabaseTimestamp.parseIsoMillis("2027-01-01T00:00:00.123456+00:00")
+        assertTrue(parsedMs > 0L)
+        assertEquals(0L, SupabaseTimestamp.parseIsoMillis(null))
+        assertEquals(0L, SupabaseTimestamp.parseIsoMillis("invalid"))
+
+        val user = SupabaseClient.parseUserJson(
+            JSONObject()
+                .put("id", "uuid-123")
+                .put("email", "zafa@example.com")
+                .put("email_confirmed_at", "2027-01-01T00:00:00Z")
+                .put(
+                    "user_metadata",
+                    JSONObject()
+                        .put("full_name", "ZaFa User")
+                        .put("avatar_url", "https://lh3.googleusercontent.com/a/u=s96-c"),
+                ),
         )
-        assertEquals(
-            "1:102529129697:android:666b98364dd0bf94d1eba0",
-            ctx.getString(R.string.google_app_id),
+        assertEquals("uuid-123", user.uid)
+        assertEquals("zafa@example.com", user.email)
+        assertEquals("ZaFa User", user.displayName)
+        assertEquals("https://lh3.googleusercontent.com/a/u=s96-c", user.photoUrl)
+        assertTrue(user.isEmailVerified)
+
+        val err = SupabaseClient.parseErrorMessage(
+            401,
+            JSONObject().put("msg", "JWT expired").put("error_code", "bad_jwt").toString(),
         )
-        assertEquals(
-            "gen-lang-client-0555807068",
-            ctx.getString(R.string.project_id),
-        )
-        assertEquals(
-            "ai-studio-android-hisab-72d25161-b747-4894-9e53-104a7d2f5eb1",
-            ctx.getString(R.string.firestore_database_id),
-        )
+        assertEquals(401, err.statusCode)
+        assertEquals("JWT expired", err.message)
+        assertEquals("bad_jwt", err.errorCode)
     }
 
     // --- Session persistence safety for Google photo URL ---
@@ -253,7 +308,7 @@ class HisabGoogleAuthAndAvatarTest {
             "https://lh3.googleusercontent.com/a/cred=s256-c",
             ProfilePictureHelper.resolveGooglePhotoUrl(cred, fb, provider, cached),
         )
-        // 2. Falls back to FirebaseUser.photoUrl when credential photo missing/invalid
+        // 2. Falls back to HisabUser.photoUrl when callback photo missing/invalid
         assertEquals(
             "https://lh3.googleusercontent.com/a/fb=s256-c",
             ProfilePictureHelper.resolveGooglePhotoUrl("http://bad", fb, provider, cached),

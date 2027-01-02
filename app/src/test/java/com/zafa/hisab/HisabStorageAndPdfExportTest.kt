@@ -33,9 +33,9 @@ class HisabStorageAndPdfExportTest {
     @Test
     fun appendCacheBusterPreservesExistingQueryParams() {
         assertEquals(
-            "https://firebasestorage.googleapis.com/v0/b/x/o/avatar.jpg?alt=media&v=12345",
+            "https://example.supabase.co/storage/v1/object/public/avatars/avatar.jpg?alt=media&v=12345",
             ProfilePhotoStorageRepository.appendCacheBuster(
-                "https://firebasestorage.googleapis.com/v0/b/x/o/avatar.jpg?alt=media",
+                "https://example.supabase.co/storage/v1/object/public/avatars/avatar.jpg?alt=media",
                 12345L,
             ),
         )
@@ -60,7 +60,7 @@ class HisabStorageAndPdfExportTest {
         val fake = object : ProfilePhotoStorageClient {
             override suspend fun uploadAvatar(uid: String, jpegBytes: ByteArray): Result<String> {
                 uploadedPath = ProfilePhotoStorageRepository.avatarStoragePath(uid)
-                return Result.success("https://firebasestorage.googleapis.com/$uploadedPath?v=1")
+                return Result.success("https://example.supabase.co/storage/v1/object/public/avatars/$uploadedPath?v=1")
             }
 
             override suspend fun deleteAvatar(uid: String): Result<Unit> {

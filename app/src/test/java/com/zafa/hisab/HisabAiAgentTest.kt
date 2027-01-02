@@ -612,16 +612,16 @@ class HisabAiAgentTest {
     }
 
     @Test
-    fun isAppCheckError_detectsDirectAndNestedAppCheckFailuresOnly() {
-        assertTrue(HisabAiAgent.isAppCheckError(RuntimeException("Firebase App Check token is invalid.")))
-        assertTrue(HisabAiAgent.isAppCheckError(RuntimeException("HTTP 403 appcheck rejected")))
+    fun isSupabaseConfigOrAuthError_detectsDirectAndNestedFailuresOnly() {
+        assertTrue(HisabAiAgent.isSupabaseConfigOrAuthError(RuntimeException("Supabase is not configured")))
+        assertTrue(HisabAiAgent.isSupabaseConfigOrAuthError(RuntimeException("AUTH_REQUIRED")))
         assertTrue(
-            HisabAiAgent.isAppCheckError(
-                IllegalStateException("Request failed", RuntimeException("Missing App Check token"))
-            )
+            HisabAiAgent.isSupabaseConfigOrAuthError(
+                IllegalStateException("Request failed", RuntimeException("Sign in required.")),
+            ),
         )
-        assertFalse(HisabAiAgent.isAppCheckError(RuntimeException("Socket timeout")))
-        assertFalse(HisabAiAgent.isAppCheckError(IllegalStateException("Quota exceeded")))
-        assertFalse(HisabAiAgent.isAppCheckError(RuntimeException()))
+        assertFalse(HisabAiAgent.isSupabaseConfigOrAuthError(RuntimeException("Socket timeout")))
+        assertFalse(HisabAiAgent.isSupabaseConfigOrAuthError(IllegalStateException("Quota exceeded")))
+        assertFalse(HisabAiAgent.isSupabaseConfigOrAuthError(RuntimeException()))
     }
 }

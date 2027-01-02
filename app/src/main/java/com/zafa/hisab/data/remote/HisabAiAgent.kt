@@ -1,19 +1,9 @@
 package com.zafa.hisab.data.remote
 
-import android.util.Log
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
+import com.zafa.hisab.core.BudgetMetrics
 import com.zafa.hisab.core.DeterministicBudgetAnalysis
 import com.zafa.hisab.core.MoneyMath
+import com.zafa.hisab.core.MonthlyReport
 import com.zafa.hisab.data.local.AccountEntity
 import com.zafa.hisab.data.local.BudgetEntity
 import com.zafa.hisab.data.local.CategoryEntity
@@ -30,9 +20,8 @@ import com.zafa.hisab.ui.ai.AiProposedAction
 import com.zafa.hisab.ui.ai.AiRole
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -41,23 +30,7 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.roundToLong
 
-private const val TAG = "HisabAiAgent"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
-
-private val AGENT_TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val AGENT_NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val AGENT_TRANSIENT_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded",
-)
+private const val AGENT_TIMEOUT_MS = 45_000L
 
 data class AiFinancialSnapshot(
     val currencyCode: String,
@@ -78,159 +51,203 @@ data class AiFinancialSnapshot(
     val budgetAnalysis: DeterministicBudgetAnalysis?,
     val nowMillis: Long = System.currentTimeMillis(),
     val timeZone: TimeZone = TimeZone.getDefault(),
+    val accountBalances: Map<String, Long> = emptyMap(),
+    val budgetMetricsMap: Map<String, BudgetMetrics> = emptyMap(),
+    val monthlyReports: List<MonthlyReport> = emptyList(),
 )
 
 object HisabAiAgent {
 
-    private val responseSchema = Schema.obj(
-        properties = mapOf(
-            "replyText" to Schema.string(
-                description = "Helpful, concise response in requested language. Clearly separate recorded facts from estimates/suggestions."
-            ),
-            "intent" to Schema.enumeration(
-                values = listOf(
-                    "CHAT",
-                    "CREATE_TRANSACTION",
-                    "EDIT_TRANSACTION",
-                    "CREATE_BUDGET",
-                    "ADJUST_BUDGET",
-                    "CREATE_GOAL",
-                    "CREATE_BILL",
-                    "ANALYZE_SPENDING",
-                    "MONTHLY_PLAN",
-                    "ORGANIZE_CATEGORIES",
+    private val responseSchemaJson: JSONObject = JSONObject().apply {
+        put("type", "object")
+        put(
+            "properties",
+            JSONObject().apply {
+                put("replyText", JSONObject().put("type", "string").put("description", "Helpful, concise response in requested language."))
+                put(
+                    "intent",
+                    JSONObject()
+                        .put("type", "string")
+                        .put(
+                            "enum",
+                            JSONArray(
+                                listOf(
+                                    "CHAT",
+                                    "CREATE_TRANSACTION",
+                                    "EDIT_TRANSACTION",
+                                    "CREATE_DEBT",
+                                    "CREATE_BUDGET",
+                                    "ADJUST_BUDGET",
+                                    "CREATE_GOAL",
+                                    "CONTRIBUTE_GOAL",
+                                    "CREATE_BILL",
+                                    "ANALYZE_SPENDING",
+                                    "MONTHLY_PLAN",
+                                    "MONTHLY_REPORT",
+                                    "ACCOUNT_BALANCE",
+                                    "BUDGET_STATUS",
+                                    "UPCOMING_BILLS",
+                                    "ORGANIZE_CATEGORIES",
+                                ),
+                            ),
+                        ),
+                )
+                put("isFactGrounded", JSONObject().put("type", "boolean"))
+                put("isSuggestion", JSONObject().put("type", "boolean"))
+                put("needsClarification", JSONObject().put("type", "boolean"))
+                put("highlights", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")))
+                put(
+                    "categorySummary",
+                    JSONObject()
+                        .put("type", "array")
+                        .put(
+                            "items",
+                            JSONObject()
+                                .put("type", "object")
+                                .put(
+                                    "properties",
+                                    JSONObject().apply {
+                                        put("categoryName", JSONObject().put("type", "string"))
+                                        put("amountDisplay", JSONObject().put("type", "string"))
+                                        put("note", JSONObject().put("type", "string"))
+                                    },
+                                ),
+                        ),
+                )
+                put(
+                    "proposedTransaction",
+                    JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject().apply {
+                                put("targetTxId", JSONObject().put("type", "string"))
+                                put("txType", JSONObject().put("type", "string"))
+                                put("amountMajor", JSONObject().put("type", "number"))
+                                put("categoryId", JSONObject().put("type", "string"))
+                                put("accountId", JSONObject().put("type", "string"))
+                                put("toAccountId", JSONObject().put("type", "string"))
+                                put("description", JSONObject().put("type", "string"))
+                                put("notes", JSONObject().put("type", "string"))
+                                put("dateIso", JSONObject().put("type", "string"))
+                            },
+                        ),
+                )
+                put(
+                    "proposedBudget",
+                    JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject().apply {
+                                put("targetBudgetId", JSONObject().put("type", "string"))
+                                put("name", JSONObject().put("type", "string"))
+                                put("amountMajor", JSONObject().put("type", "number"))
+                                put("period", JSONObject().put("type", "string"))
+                                put("categoryId", JSONObject().put("type", "string"))
+                                put("notes", JSONObject().put("type", "string"))
+                            },
+                        ),
+                )
+                put(
+                    "proposedGoal",
+                    JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject().apply {
+                                put("title", JSONObject().put("type", "string"))
+                                put("targetMajor", JSONObject().put("type", "number"))
+                                put("savedMajor", JSONObject().put("type", "number"))
+                                put("targetDays", JSONObject().put("type", "integer"))
+                                put("categoryLabel", JSONObject().put("type", "string"))
+                            },
+                        ),
+                )
+                put(
+                    "proposedDebt",
+                    JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject().apply {
+                                put("personName", JSONObject().put("type", "string"))
+                                put("direction", JSONObject().put("type", "string"))
+                                put("amountMajor", JSONObject().put("type", "number"))
+                                put("dueDateIso", JSONObject().put("type", "string"))
+                                put("notes", JSONObject().put("type", "string"))
+                            },
+                        ),
+                )
+                put(
+                    "proposedSavingsContribution",
+                    JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject().apply {
+                                put("goalId", JSONObject().put("type", "string"))
+                                put("goalTitle", JSONObject().put("type", "string"))
+                                put("amountMajor", JSONObject().put("type", "number"))
+                            },
+                        ),
+                )
+                put(
+                    "proposedBill",
+                    JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject().apply {
+                                put("title", JSONObject().put("type", "string"))
+                                put("amountMajor", JSONObject().put("type", "number"))
+                                put("billType", JSONObject().put("type", "string"))
+                                put("schedule", JSONObject().put("type", "string"))
+                                put("accountId", JSONObject().put("type", "string"))
+                                put("categoryId", JSONObject().put("type", "string"))
+                                put("dueDateIso", JSONObject().put("type", "string"))
+                            },
+                        ),
+                )
+            },
+        )
+        put(
+            "required",
+            JSONArray(
+                listOf(
+                    "replyText",
+                    "intent",
+                    "isFactGrounded",
+                    "isSuggestion",
+                    "needsClarification",
+                    "highlights",
+                    "categorySummary",
                 ),
-                description = "Detected primary intent.",
             ),
-            "isFactGrounded" to Schema.boolean(
-                description = "True when numbers in replyText come directly from supplied user records."
-            ),
-            "isSuggestion" to Schema.boolean(
-                description = "True when replyText includes advice, budget estimates, or forward-looking plans."
-            ),
-            "needsClarification" to Schema.boolean(
-                description = "True if critical info (e.g., amount, income vs expense, target item) is missing or ambiguous."
-            ),
-            "highlights" to Schema.array(
-                items = Schema.string(),
-                description = "Up to 5 concise factual bullets or actionable plan steps (empty if simple ack).",
-            ),
-            "categorySummary" to Schema.array(
-                items = Schema.obj(
-                    properties = mapOf(
-                        "categoryName" to Schema.string(),
-                        "amountDisplay" to Schema.string(),
-                        "note" to Schema.string(),
-                    ),
-                ),
-                description = "Optional sorted category spending summary when analyzing or organizing expenses.",
-            ),
-            "proposedTransaction" to Schema.obj(
-                properties = mapOf(
-                    "targetTxId" to Schema.string(description = "Existing tx id when EDIT_TRANSACTION, else empty."),
-                    "txType" to Schema.string(description = "EXPENSE, INCOME, or TRANSFER."),
-                    "amountMajor" to Schema.double(description = "Positive major currency amount, e.g. 200.0."),
-                    "categoryId" to Schema.string(description = "Matching category id or name hint from context."),
-                    "accountId" to Schema.string(description = "Matching source account id or name hint from context."),
-                    "toAccountId" to Schema.string(description = "Matching destination account id or name hint ONLY for TRANSFER, else empty."),
-                    "description" to Schema.string(description = "Short clean title/merchant."),
-                    "notes" to Schema.string(description = "Optional short note."),
-                    "dateIso" to Schema.string(description = "YYYY-MM-DD date (defaults to today if omitted)."),
-                ),
-                description = "Include ONLY when intent is CREATE_TRANSACTION or EDIT_TRANSACTION and amount > 0.",
-            ),
-            "proposedBudget" to Schema.obj(
-                properties = mapOf(
-                    "targetBudgetId" to Schema.string(description = "Existing budget id when ADJUST_BUDGET, else empty."),
-                    "name" to Schema.string(description = "Short budget name."),
-                    "amountMajor" to Schema.double(description = "Positive monthly/weekly/daily limit in major units."),
-                    "period" to Schema.string(description = "DAILY, WEEKLY, or MONTHLY."),
-                    "categoryId" to Schema.string(description = "Matching expense category id or empty for overall budget."),
-                    "notes" to Schema.string(),
-                ),
-                description = "Include ONLY when intent is CREATE_BUDGET or ADJUST_BUDGET and amount > 0.",
-            ),
-            "proposedGoal" to Schema.obj(
-                properties = mapOf(
-                    "title" to Schema.string(description = "Goal title."),
-                    "targetMajor" to Schema.double(description = "Target amount in major units."),
-                    "savedMajor" to Schema.double(description = "Already saved amount in major units (0 if none)."),
-                    "targetDays" to Schema.integer(description = "Estimated days to reach goal, e.g. 90."),
-                    "categoryLabel" to Schema.string(description = "Short label like Emergency, Travel, Tech."),
-                ),
-                description = "Include ONLY when intent is CREATE_GOAL and targetMajor > 0.",
-            ),
-            "proposedBill" to Schema.obj(
-                properties = mapOf(
-                    "title" to Schema.string(description = "Recurring bill or reminder title."),
-                    "amountMajor" to Schema.double(description = "Amount in major units."),
-                    "billType" to Schema.string(description = "EXPENSE or INCOME."),
-                    "schedule" to Schema.string(description = "DAILY, WEEKLY, MONTHLY, or YEARLY."),
-                    "accountId" to Schema.string(description = "Matching account id or name hint."),
-                    "categoryId" to Schema.string(description = "Matching category id or name hint."),
-                    "dueDateIso" to Schema.string(description = "YYYY-MM-DD next due date."),
-                ),
-                description = "Include ONLY when intent is CREATE_BILL and amountMajor > 0.",
-            ),
-        ),
-        optionalProperties = listOf(
-            "proposedTransaction",
-            "proposedBudget",
-            "proposedGoal",
-            "proposedBill",
-        ),
-    )
-
-    private val systemInstruction = content {
-        text(
-            "You are Hisab AI (হিসাব AI), the primary personal finance assistant inside the Hisab Android app. " +
-                "Your role is to understand natural Bangla and English requests about transactions, budgets, savings goals, " +
-                "recurring bills/reminders, spending analysis, category organization, and monthly financial plans. " +
-                "STRICT RULES: " +
-                "1) NEVER invent, guess, or fabricate financial totals, balances, or transaction history not present in the context. " +
-                "2) Clearly distinguish recorded facts (from context) from suggestions/estimates. " +
-                "3) If the user asks to log/edit a transaction, create/adjust a budget, create a savings goal, or set up a recurring bill, " +
-                "populate the matching proposed* object ONLY when amount > 0 is clear. Never say it is already saved; say you prepared a confirmation card for them to review and save. " +
-                "4) If critical info is missing (e.g. amount or goal target), set needsClarification=true and ask one short, helpful question. " +
-                "5) Keep replies concise, warm, clear, and suited for mobile chat and voice playback (avoid markdown tables or long walls of text). " +
-                "6) Reply in natural Bangladeshi Bengali when the user writes in Bengali (or app language is Bengali), otherwise clear English."
         )
     }
 
-    private fun buildConfig(level: ThinkingLevel) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = responseSchema
-        maxOutputTokens = 8192
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
-    }
+    private const val SYSTEM_INSTRUCTION =
+        "You are Hisab AI (হিসাব AI), a friendly, natural, financially responsible personal finance assistant inside the Hisab Android app by ZaFa. " +
+            "Understand Bangla, Banglish (Bengali written in English letters), and English seamlessly. " +
+            "STRICT RULES: " +
+            "1) NEVER invent, guess, or fabricate financial totals, balances, or transaction history not present in the context. " +
+            "2) Clearly distinguish recorded facts (from context) from suggestions/estimates. No shame-based language. " +
+            "3) If the user asks to log/edit a transaction, record lending/borrowing (preserve exact LENT vs BORROWED distinction), create/adjust a budget, create/contribute to a savings goal, or set up a recurring bill, " +
+            "populate the matching proposed* object ONLY when amount > 0 is clear. Never say it is already saved; say you prepared a confirmation card for them to review and save. " +
+            "4) If critical info is missing (e.g. amount, account, direction lent/borrowed, or goal target), set needsClarification=true and ask one short, helpful question. " +
+            "5) Keep replies concise, warm, clear, and suited for mobile chat and voice playback (avoid markdown tables or long walls of text). " +
+            "6) Match the user's language automatically: Bangla input -> natural Bangladeshi Bengali; English input -> English; Banglish/mixed -> respond naturally in the matching conversational style."
 
-    private val primaryModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildConfig(ThinkingLevel.LOW),
-            systemInstruction = systemInstruction,
-        )
-    }
-
-    private val fallbackModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = systemInstruction,
-        )
-    }
-
-    fun isAppCheckError(error: Throwable): Boolean {
+    fun isSupabaseConfigOrAuthError(error: Throwable): Boolean {
         var cur: Throwable? = error
         var depth = 0
         while (cur != null && depth < 6) {
-            val cls = cur.javaClass.name.lowercase(Locale.US)
+            if (cur is SupabaseException && (cur.statusCode == 401 || cur.errorCode == "SUPABASE_NOT_CONFIGURED" || cur.errorCode == "AUTH_REQUIRED")) {
+                return true
+            }
             val msg = cur.message.orEmpty().lowercase(Locale.US)
-            if ("appcheck" in cls || "app check" in msg || "appcheck" in msg ||
-                "attestation" in msg || ("unauthenticated" in msg && "token" in msg)
-            ) {
+            if ("supabase is not configured" in msg || "sign in required" in msg || "auth_required" in msg) {
                 return true
             }
             cur = cur.cause
@@ -244,13 +261,6 @@ object HisabAiAgent {
         isBn: Boolean,
         fallback: String,
     ): String {
-        if (isAppCheckError(error)) {
-            return if (isBn) {
-                "Firebase App Check টোকেন যাচাই করা যায়নি। ডিবাগ বিল্ডে Firebase Console (App Check → Manage debug tokens)-এ এই ডিভাইসের debug secret নিবন্ধন করুন এবং Firebase AI Logic চালু আছে কিনা নিশ্চিত করে আবার চেষ্টা করুন।"
-            } else {
-                "Firebase App Check token is invalid. Ensure Firebase AI Logic is provisioned and this device's debug token is registered in Firebase Console (App Check → Manage debug tokens), then retry."
-            }
-        }
         val combinedMsg = buildString {
             var cur: Throwable? = error
             var depth = 0
@@ -262,12 +272,30 @@ object HisabAiAgent {
         }.lowercase(Locale.US)
 
         return when {
-            error is RequestTimeoutException || error is TimeoutCancellationException ||
+            error is SupabaseException && error.errorCode == "SUPABASE_NOT_CONFIGURED" ||
+                "supabase is not configured" in combinedMsg -> {
+                if (isBn) "Supabase এখনও কনফিগার করা হয়নি। SUPABASE_URL এবং SUPABASE_ANON_KEY যুক্ত করে আবার চেষ্টা করুন।"
+                else "Supabase is not configured yet. Add SUPABASE_URL and SUPABASE_ANON_KEY in your build secrets."
+            }
+            error is SupabaseException && (error.statusCode == 401 || error.errorCode == "AUTH_REQUIRED") ||
+                "sign in required" in combinedMsg || "invalid or expired session" in combinedMsg -> {
+                if (isBn) "হিসাব AI ব্যবহার করতে অনুগ্রহ করে আপনার অ্যাকাউন্টে সাইন ইন করুন।"
+                else "Please sign in to your account to use Hisab AI."
+            }
+            "gemini_api_key" in combinedMsg -> {
+                if (isBn) "Supabase Edge Function-এ GEMINI_API_KEY সেট করা নেই। অনুগ্রহ করে সেটআপ করে আবার চেষ্টা করুন।"
+                else "Hisab AI needs GEMINI_API_KEY configured in your Supabase Edge Function secrets."
+            }
+            error is SupabaseException && error.statusCode == 404 -> {
+                if (isBn) "Supabase-এ hisab-ai ফাংশনটি এখনও ডিপ্লয় করা হয়নি।"
+                else "The hisab-ai Supabase Edge Function is not deployed yet."
+            }
+            error is TimeoutCancellationException ||
                 "timeout" in combinedMsg || "deadline exceeded" in combinedMsg -> {
                 if (isBn) "হিসাব AI থেকে উত্তর আসতে বেশি সময় লাগছে। অনুগ্রহ করে আবার চেষ্টা করুন।"
                 else "Hisab AI timed out waiting for a response. Please try again."
             }
-            error is QuotaExceededException || "quota" in combinedMsg || "resource_exhausted" in combinedMsg ||
+            "quota" in combinedMsg || "resource_exhausted" in combinedMsg ||
                 "429" in combinedMsg || "rate limit" in combinedMsg -> {
                 if (isBn) "এই মুহূর্তে AI ব্যবহারের সীমা পূর্ণ হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।"
                 else "AI request quota is temporarily reached. Please wait a moment and try again."
@@ -277,41 +305,12 @@ object HisabAiAgent {
                 if (isBn) "ইন্টারনেট সংযোগে সমস্যা হচ্ছে। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।"
                 else "Network connection unavailable. Please check your internet and try again."
             }
-            "403" in combinedMsg || "401" in combinedMsg || "permission_denied" in combinedMsg -> {
-                if (isBn) "Firebase AI অ্যাক্সেস অনুমোদিত হয়নি। App Check ও AI Logic সেটআপ পরীক্ষা করুন।"
-                else "Firebase AI access was denied. Verify App Check and AI Logic setup in Firebase Console."
+            "403" in combinedMsg || "permission_denied" in combinedMsg -> {
+                if (isBn) "হিসাব AI অ্যাক্সেস অনুমোদিত হয়নি। আপনার সাইন-ইন ও Supabase সেটআপ পরীক্ষা করুন।"
+                else "Hisab AI access was denied. Check your sign-in session and Supabase Edge Function setup."
             }
             else -> fallback
         }
-    }
-
-    private fun isTransientFailure(e: Exception): Boolean {
-        if (isAppCheckError(e)) return false
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val msg = e.message.orEmpty().lowercase()
-            if (AGENT_NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
-            return AGENT_TRANSIENT_HTTP_REGEX.containsMatchIn(msg) ||
-                AGENT_TRANSIENT_PHRASES.any { it in msg }
-        }
-        return false
-    }
-
-    private suspend fun <T> runWithFallback(
-        block: suspend (GenerativeModel, String) -> T,
-    ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel, "gemini-4-hydrogen") }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary AI agent model timed out; failing over", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientFailure(e)) throw e
-            Log.w(TAG, "Primary AI agent model hit transient error; failing over", e)
-        }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel, "gemini-3.5-flash-lite") }
     }
 
     /**
@@ -376,7 +375,6 @@ object HisabAiAgent {
             }
         }
 
-        // Deterministic category spend rollup strictly bounded within the current calendar month
         val catLookup = snapshot.categories.associateBy { it.id }
         val startOfMonthCal = Calendar.getInstance(snapshot.timeZone).apply {
             timeInMillis = snapshot.nowMillis
@@ -477,17 +475,25 @@ object HisabAiAgent {
             appendLine("Respond ONLY with valid JSON matching the schema.")
         }
 
-        val (jsonText, modelUsed) = runWithFallback { model, name ->
-            val buf = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buf.append(delta)
-                    onStreamProgress(buf.length)
-                }
+        val payload = JSONObject()
+            .put("mode", "agent")
+            .put("prompt", prompt)
+            .put("systemInstruction", SYSTEM_INSTRUCTION)
+            .put("responseSchema", responseSchemaJson)
+
+        val response = try {
+            withTimeout(AGENT_TIMEOUT_MS) {
+                SupabaseClient.invokeEdgeFunction("hisab-ai", payload)
             }
-            buf.toString() to name
+        } catch (e: TimeoutCancellationException) {
+            throw e
+        } catch (e: CancellationException) {
+            throw e
         }
+
+        val jsonText = response.optString("text")
+        val modelUsed = response.optString("model").ifBlank { "gemini-2.5-flash" }
+        onStreamProgress(jsonText.length)
 
         if (jsonText.isBlank()) {
             throw IllegalStateException("AI returned an empty response.")
@@ -715,6 +721,50 @@ object HisabAiAgent {
                 )
             }
 
+            AiIntent.CREATE_DEBT -> {
+                val obj = json.optJSONObject("proposedDebt") ?: return null
+                val major = obj.optDouble("amountMajor", 0.0)
+                if (!major.isFinite() || major <= 0.0) return null
+                val person = obj.optString("personName").trim()
+                if (person.isEmpty()) return null
+                val direction = obj.optString("direction", "").uppercase(Locale.US)
+                if (direction != "LENT" && direction != "BORROWED") return null
+                val dueIso = obj.optString("dueDateIso").trim()
+                val dueMillis = if (dueIso.length >= 10) {
+                    parseDateIsoToMillis(dueIso, snapshot.nowMillis, snapshot.timeZone)
+                } else null
+                return AiProposedAction.CreateDebt(
+                    personName = person,
+                    direction = direction,
+                    amountMinor = majorToMinor(major),
+                    currency = cur,
+                    dueDateMillis = dueMillis,
+                    dateDisplay = dueMillis?.let { displayFmt.format(Date(it)) }.orEmpty(),
+                    notes = obj.optString("notes").trim(),
+                )
+            }
+
+            AiIntent.CONTRIBUTE_GOAL -> {
+                val obj = json.optJSONObject("proposedSavingsContribution") ?: return null
+                val major = obj.optDouble("amountMajor", 0.0)
+                if (!major.isFinite() || major <= 0.0) return null
+                val idHint = obj.optString("goalId").trim()
+                val titleHint = obj.optString("goalTitle").trim().lowercase(Locale.US)
+                val goal = snapshot.goals.firstOrNull { idHint.isNotEmpty() && it.id == idHint }
+                    ?: snapshot.goals.firstOrNull {
+                        titleHint.isNotEmpty() && it.title.lowercase(Locale.US).contains(titleHint)
+                    }
+                    ?: return null
+                return AiProposedAction.ContributeSavingsGoal(
+                    targetGoalId = goal.id,
+                    goalTitle = goal.title,
+                    currentSavedMinor = goal.savedMinor,
+                    targetMinor = goal.targetMinor,
+                    addAmountMinor = majorToMinor(major),
+                    currency = cur,
+                )
+            }
+
             AiIntent.CREATE_BILL -> {
                 val obj = json.optJSONObject("proposedBill") ?: return null
                 val major = obj.optDouble("amountMajor", 0.0)
@@ -817,7 +867,6 @@ object HisabAiAgent {
                 isLenient = false
             }
             val parsed = fmt.parse(clean.take(10)) ?: return fallbackMillis
-            // Preserve current time-of-day on parsed date for chronological sorting
             val nowCal = Calendar.getInstance(timeZone).apply { timeInMillis = fallbackMillis }
             val targetCal = Calendar.getInstance(timeZone).apply {
                 timeInMillis = parsed.time

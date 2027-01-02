@@ -2,25 +2,14 @@ package com.zafa.hisab.data.remote
 
 import android.content.Context
 import androidx.annotation.Keep
-import com.zafa.hisab.R
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
 @Keep
-@IgnoreExtraProperties
 data class FriendReminderDoc(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val fromUid: String = "",
     val fromName: String = "",
     val toUid: String = "",
@@ -105,58 +94,35 @@ object FriendReminderRules {
 }
 
 /**
- * Handles secure FCM token registration (owner-only), muted senders sync, and explicit
- * friend-to-friend money reminders stored in Firestore (`/friendReminders/{id}`).
- *
- * NOTE: Cross-device closed-app FCM push delivery from Client A -> Client B requires a
- * server-side Cloud Function trigger watching `/friendReminders/{id}` and dispatching to
- * `/users/{toUid}/fcmTokens/{tokenId}` using Firebase Admin SDK—no FCM server key is ever shipped in the APK.
+ * Handles muted senders sync and explicit friend-to-friend money reminders stored in
+ * Supabase Postgres (`friend_reminders` and `muted_senders`), polled cleanly by WorkManager
+ * and app foreground sync.
  */
-class FriendReminderRepository(private val db: FirebaseFirestore) {
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
-    )
-
-    private fun currentUid(): String? = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-
-    suspend fun registerFcmToken(uid: String, token: String): Result<Unit> = runCatching {
-        if (uid.isBlank() || token.isBlank()) return@runCatching
-        val tokenId = FriendReminderRules.hashToken(token)
-        db.collection("users").document(uid)
-            .collection("fcmTokens").document(tokenId)
-            .set(
-                mapOf(
-                    "token" to token,
-                    "platform" to "android",
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-                SetOptions.merge(),
-            ).await()
+class FriendReminderRepository(context: Context? = null) {
+    init {
+        if (context != null) {
+            SupabaseClient.init(context)
+        }
     }
 
-    suspend fun removeFcmToken(uid: String, token: String): Result<Unit> = runCatching {
-        if (uid.isBlank() || token.isBlank()) return@runCatching
-        val tokenId = FriendReminderRules.hashToken(token)
-        db.collection("users").document(uid)
-            .collection("fcmTokens").document(tokenId)
-            .delete().await()
-    }
+    private fun currentUid(): String? = SupabaseClient.currentUser?.uid
+    private fun enc(v: String): String = SupabaseClient.enc(v)
 
     suspend fun setSenderMutedOnCloud(myUid: String, senderUid: String, muted: Boolean): Result<Unit> = runCatching {
         if (myUid.isBlank() || senderUid.isBlank()) return@runCatching
-        val ref = db.collection("users").document(myUid)
-            .collection("mutedSenders").document(senderUid)
         if (muted) {
-            ref.set(
-                mapOf(
-                    "senderUid" to senderUid,
-                    "mutedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+            SupabaseClient.restUpsert(
+                "muted_senders",
+                JSONObject()
+                    .put("user_id", myUid)
+                    .put("sender_uid", senderUid),
+                onConflict = "user_id,sender_uid",
+            )
         } else {
-            ref.delete().await()
+            SupabaseClient.restDelete(
+                "muted_senders",
+                "user_id=eq.${enc(myUid)}&sender_uid=eq.${enc(senderUid)}",
+            )
         }
     }
 
@@ -173,21 +139,22 @@ class FriendReminderRepository(private val db: FirebaseFirestore) {
         val uid = currentUid() ?: return Result.failure(IllegalStateException("Sign in required to send a friend reminder."))
         return try {
             val reminderId = "frem_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-            val payload = mapOf(
-                "fromUid" to uid,
-                "fromName" to fromName.trim().ifBlank { "Hisab Friend" }.take(80),
-                "toUid" to toUid,
-                "contextType" to contextType.take(24),
-                "refEntityId" to refEntityId.take(128),
-                "presetId" to presetId.take(32),
-                "title" to title.trim().take(100),
-                "messageText" to messageText.trim().take(320),
-                "deepLinkRoute" to deepLinkRoute.take(40),
-                "status" to "SENT",
-                "createdAtMillis" to System.currentTimeMillis(),
-                "createdAt" to FieldValue.serverTimestamp(),
+            SupabaseClient.restInsert(
+                "friend_reminders",
+                JSONObject()
+                    .put("id", reminderId)
+                    .put("from_uid", uid)
+                    .put("from_name", fromName.trim().ifBlank { "Hisab Friend" }.take(80))
+                    .put("to_uid", toUid)
+                    .put("context_type", contextType.take(24))
+                    .put("ref_entity_id", refEntityId.take(128))
+                    .put("preset_id", presetId.take(32))
+                    .put("title", title.trim().take(100))
+                    .put("message_text", messageText.trim().take(320))
+                    .put("deep_link_route", deepLinkRoute.take(40))
+                    .put("status", "SENT")
+                    .put("created_at_millis", System.currentTimeMillis()),
             )
-            db.collection("friendReminders").document(reminderId).set(payload).await()
             Result.success(reminderId)
         } catch (e: CancellationException) {
             throw e
@@ -198,16 +165,32 @@ class FriendReminderRepository(private val db: FirebaseFirestore) {
 
     suspend fun fetchIncomingReminders(myUid: String): Result<List<FriendReminderDoc>> {
         return try {
-            val snap = db.collection("friendReminders")
-                .whereEqualTo("toUid", myUid)
-                .limit(100)
-                .get()
-                .await()
-            Result.success(
-                snap.toObjects(FriendReminderDoc::class.java)
-                    .sortedByDescending { it.createdAtMillis }
-                    .take(30)
+            val arr = SupabaseClient.restGetArray(
+                "friend_reminders",
+                "to_uid=eq.${enc(myUid)}&order=created_at_millis.desc&limit=30",
             )
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(
+                        FriendReminderDoc(
+                            id = obj.optString("id"),
+                            fromUid = obj.optString("from_uid"),
+                            fromName = obj.optString("from_name"),
+                            toUid = obj.optString("to_uid"),
+                            contextType = obj.optString("context_type", "DEBT"),
+                            refEntityId = obj.optString("ref_entity_id"),
+                            presetId = obj.optString("preset_id"),
+                            title = obj.optString("title"),
+                            messageText = obj.optString("message_text"),
+                            deepLinkRoute = obj.optString("deep_link_route", "SPLITTER_GROUPS"),
+                            status = obj.optString("status", "SENT"),
+                            createdAtMillis = obj.optLong("created_at_millis", 0L),
+                        ),
+                    )
+                }
+            }
+            Result.success(list)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -217,8 +200,10 @@ class FriendReminderRepository(private val db: FirebaseFirestore) {
 
     suspend fun markReminderStatus(reminderId: String, status: String): Result<Unit> = runCatching {
         require(status in setOf("READ", "DISMISSED")) { "Invalid status" }
-        db.collection("friendReminders").document(reminderId)
-            .update(mapOf("status" to status, "updatedAt" to FieldValue.serverTimestamp()))
-            .await()
+        SupabaseClient.restPatch(
+            "friend_reminders",
+            "id=eq.${enc(reminderId)}",
+            JSONObject().put("status", status),
+        )
     }
 }

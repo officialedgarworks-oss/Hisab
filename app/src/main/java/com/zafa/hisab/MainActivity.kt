@@ -103,7 +103,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zafa.hisab.data.local.TransactionEntity
@@ -155,10 +154,6 @@ import com.zafa.hisab.i18n.friendsAndTransitionStringsFor
 import com.zafa.hisab.ui.theme.ThemeMode
 import com.zafa.hisab.ui.theme.ThemeTransitionOverlay
 import com.zafa.hisab.core.GreetingEngine
-import com.zafa.hisab.core.configureAppCheck
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.TimeZone
@@ -201,10 +196,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
-        if (intent?.hasExtra(NotificationConstants.EXTRA_ROUTE) == true) {
-            pendingDeepLinkIntent.value = intent
-        }
+        HisabAuthManager.init(this)
+        handleIncomingIntent(intent)
         enableEdgeToEdge()
         setContent {
             val vm: HisabViewModel = viewModel(factory = HisabViewModel.provideFactory(this))
@@ -232,9 +225,11 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (BuildConfig.DEBUG && intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
-            configureAppCheck(this, intent)
-        }
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
         if (intent.hasExtra(NotificationConstants.EXTRA_ROUTE)) {
             pendingDeepLinkIntent.value = intent
         }
@@ -250,7 +245,6 @@ private fun HisabRoot(
     val state by vm.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
 
     var showSplash by remember { mutableStateOf(true) }
     var currentTab by remember { mutableStateOf(HisabTab.HOME) }
@@ -388,12 +382,9 @@ private fun HisabRoot(
         vm.refreshClock()
     }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            vm.onAuthStateChanged(auth.currentUser)
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    val authUser by HisabAuthManager.authState.collectAsStateWithLifecycle()
+    LaunchedEffect(authUser) {
+        vm.onAuthStateChanged(authUser)
     }
 
     var startupAuthChecked by rememberSaveable { mutableStateOf(false) }
@@ -406,14 +397,6 @@ private fun HisabRoot(
                 onRefreshed = { refreshedUser, photoUrl ->
                     vm.onAuthStateChanged(refreshedUser, photoUrl)
                 },
-            )
-        } else if (state.prefs.onboardingCompleted && !state.prefs.guestModeEnabled) {
-            HisabAuthManager.attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = { user -> vm.onAuthStateChanged(user) },
-                onUnauthenticated = {},
-                scope = scope,
             )
         }
     }
@@ -872,6 +855,9 @@ private fun HisabRoot(
                                                 quickReceipt = false
                                                 showTxSheet = true
                                             },
+                                            onEditAction = vm::updatePendingAiAction,
+                                            onStageLiveAction = vm::stageLiveProposedAction,
+                                            onBuildLiveSnapshot = vm::buildLiveAiSnapshot,
                                         )
                                         HisabTab.HOME -> HomeDashboardScreen(
                                             state = state,
