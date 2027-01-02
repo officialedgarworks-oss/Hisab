@@ -1121,6 +1121,7 @@ class HisabViewModel(
     fun lookupFriendByHisabId(rawId: String) {
         val repo = socialRepo ?: return
         viewModelScope.launch {
+            val fs = friendsAndTransitionStringsFor(uiState.value.prefs.language)
             repo.lookupUserByHisabId(rawId)
                 .onSuccess { profile ->
                     metaState.value = metaState.value.copy(
@@ -1128,8 +1129,13 @@ class HisabViewModel(
                         lookupNotFound = profile == null,
                     )
                 }
-                .onFailure {
-                    metaState.value = metaState.value.copy(lookedUpPeer = null, lookupNotFound = true)
+                .onFailure { err ->
+                    val detail = err.message?.takeIf { it.isNotBlank() } ?: fs.networkRetryHint
+                    metaState.value = metaState.value.copy(
+                        lookedUpPeer = null,
+                        lookupNotFound = false,
+                        statusBanner = detail,
+                    )
                 }
         }
     }

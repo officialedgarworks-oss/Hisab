@@ -20,10 +20,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.zafa.hisab.core.HisabIdGenerator
 import com.zafa.hisab.data.local.AccountEntity
 import com.zafa.hisab.data.local.UserPreferences
+import com.zafa.hisab.data.remote.FriendRequestDoc
 import com.zafa.hisab.data.remote.HisabUser
+import com.zafa.hisab.data.remote.PublicProfileDoc
 import com.zafa.hisab.data.remote.SocialRemoteApi
 import com.zafa.hisab.data.remote.SocialRepository
 import com.zafa.hisab.data.remote.SocialUiSnapshot
+import com.zafa.hisab.data.remote.SocialValidationError
 import com.zafa.hisab.i18n.AppLanguage
 import com.zafa.hisab.i18n.stringsFor
 import com.zafa.hisab.ui.HisabUiState
@@ -66,78 +69,158 @@ class HisabIdAndPerformanceTest {
     ) : SocialRemoteApi {
         val publicProfiles = linkedMapOf<String, JSONObject>()
         val hisabIds = linkedMapOf<String, JSONObject>()
+        val friendRequests = linkedMapOf<String, JSONObject>()
+        val friendships = linkedMapOf<String, JSONObject>()
+        val blocks = linkedMapOf<String, JSONObject>()
         val insertedHisabIds = mutableListOf<String>()
         val upsertedTables = mutableListOf<String>()
         var failNextWith: Throwable? = null
+        val failWriteOnTable = mutableMapOf<String, Throwable>()
+        var simulateConflictOnFriendRequestInsert: Boolean = false
 
         override suspend fun restGetArray(table: String, query: String): JSONArray {
             failNextWith?.let { throw it }
             return when (table) {
-                "public_profiles" -> {
-                    val uidEq = extractParam(query, "uid=eq.")
-                    val hidEq = extractParam(query, "hisab_id=eq.")
-                    val out = JSONArray()
-                    publicProfiles.values.forEach { obj ->
-                        val matches = (uidEq == null || obj.optString("uid") == uidEq) &&
-                            (hidEq == null || obj.optString("hisab_id") == hidEq)
-                        if (matches) out.put(JSONObject(obj.toString()))
-                    }
-                    out
-                }
-                "hisab_ids" -> {
-                    val uidEq = extractParam(query, "uid=eq.")
-                    val hidEq = extractParam(query, "hisab_id=eq.")
-                    val out = JSONArray()
-                    hisabIds.values.forEach { obj ->
-                        val matches = (uidEq == null || obj.optString("uid") == uidEq) &&
-                            (hidEq == null || obj.optString("hisab_id") == hidEq)
-                        if (matches) out.put(JSONObject(obj.toString()))
-                    }
-                    out
-                }
+                "public_profiles" -> filterRows(publicProfiles.values, query, listOf("uid", "hisab_id"))
+                "hisab_ids" -> filterRows(hisabIds.values, query, listOf("uid", "hisab_id"))
+                "friend_requests" -> filterRows(friendRequests.values, query, listOf("id", "from_uid", "to_uid", "status"))
+                "friendships" -> filterRows(friendships.values, query, listOf("id", "uid1", "uid2"))
+                "blocks" -> filterRows(blocks.values, query, listOf("id", "blocker_uid", "blocked_uid"))
                 else -> JSONArray()
             }
         }
 
         override suspend fun restInsert(table: String, body: JSONObject) {
             failNextWith?.let { throw it }
-            if (table == "hisab_ids") {
-                val id = body.getString("hisab_id")
-                val uid = body.getString("uid")
-                if (hisabIds.containsKey(id)) {
-                    throw IllegalStateException("Supabase POST /hisab_ids failed (409): duplicate key value violates unique constraint")
+            failWriteOnTable[table]?.let { throw it }
+            when (table) {
+                "hisab_ids" -> {
+                    val id = body.getString("hisab_id")
+                    val uid = body.getString("uid")
+                    if (hisabIds.containsKey(id) || hisabIds.values.any { it.optString("uid") == uid }) {
+                        throw IllegalStateException("Supabase POST /hisab_ids failed (409): 23505 duplicate key value violates unique constraint")
+                    }
+                    val row = JSONObject()
+                        .put("hisab_id", id)
+                        .put("uid", uid)
+                    hisabIds[id] = row
+                    insertedHisabIds += id
                 }
-                val row = JSONObject()
-                    .put("hisab_id", id)
-                    .put("uid", uid)
-                hisabIds[id] = row
-                insertedHisabIds += id
+                "friend_requests" -> {
+                    if (simulateConflictOnFriendRequestInsert) {
+                        simulateConflictOnFriendRequestInsert = false
+                        throw IllegalStateException("Supabase POST /friend_requests failed (409): 23505 duplicate key value violates unique constraint idx_friend_requests_unique_pending_pair")
+                    }
+                    val id = body.getString("id")
+                    val fromUid = body.getString("from_uid")
+                    val toUid = body.getString("to_uid")
+                    if (fromUid == toUid) {
+                        throw IllegalStateException("Supabase POST /friend_requests failed (400): chk_friend_requests_no_self")
+                    }
+                    val pair = setOf(fromUid, toUid)
+                    val pendingPairExists = friendRequests.values.any {
+                        it.optString("status") == "PENDING" &&
+                            setOf(it.optString("from_uid"), it.optString("to_uid")) == pair
+                    }
+                    if (friendRequests.containsKey(id) || pendingPairExists) {
+                        throw IllegalStateException("Supabase POST /friend_requests failed (409): 23505 duplicate key value violates unique constraint")
+                    }
+                    friendRequests[id] = JSONObject(body.toString())
+                }
             }
         }
 
         override suspend fun restUpsert(table: String, body: JSONObject, onConflict: String?) {
             failNextWith?.let { throw it }
+            failWriteOnTable[table]?.let { throw it }
             upsertedTables += table
-            if (table == "hisab_ids") {
-                throw SecurityException("RLS violation: UPDATE forbidden on hisab_ids")
-            }
-            if (table == "public_profiles") {
-                val uid = body.getString("uid")
-                val row = JSONObject(body.toString())
-                publicProfiles[uid] = row
+            when (table) {
+                "hisab_ids" -> throw SecurityException("RLS violation: UPDATE forbidden on hisab_ids")
+                "public_profiles" -> {
+                    val uid = body.getString("uid")
+                    publicProfiles[uid] = JSONObject(body.toString())
+                }
+                "friendships" -> {
+                    val id = body.getString("id")
+                    friendships[id] = JSONObject(body.toString())
+                }
+                "blocks" -> {
+                    val id = body.getString("id")
+                    blocks[id] = JSONObject(body.toString())
+                }
             }
         }
 
-        override suspend fun restPatch(table: String, query: String, body: JSONObject) = Unit
-        override suspend fun restDelete(table: String, query: String) = Unit
+        override suspend fun restPatch(table: String, query: String, body: JSONObject) {
+            failNextWith?.let { throw it }
+            failWriteOnTable[table]?.let { throw it }
+            val targetMap = when (table) {
+                "friend_requests" -> friendRequests
+                "public_profiles" -> publicProfiles
+                else -> return
+            }
+            targetMap.values.filter { matchesQuery(it, query, listOf("id", "uid", "from_uid", "to_uid", "status")) }
+                .forEach { row ->
+                    val keys = body.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        row.put(k, body.get(k))
+                    }
+                }
+        }
 
-        private fun extractParam(query: String, prefix: String): String? {
-            val idx = query.indexOf(prefix)
+        override suspend fun restDelete(table: String, query: String) {
+            failNextWith?.let { throw it }
+            val targetMap = when (table) {
+                "friend_requests" -> friendRequests
+                "friendships" -> friendships
+                "blocks" -> blocks
+                else -> return
+            }
+            val keysToRemove = targetMap.entries
+                .filter { (_, row) -> matchesQuery(row, query, listOf("id", "from_uid", "to_uid")) }
+                .map { it.key }
+            keysToRemove.forEach { targetMap.remove(it) }
+        }
+
+        private fun filterRows(rows: Collection<JSONObject>, query: String, fields: List<String>): JSONArray {
+            val out = JSONArray()
+            rows.filter { matchesQuery(it, query, fields) }.forEach { out.put(JSONObject(it.toString())) }
+            return out
+        }
+
+        private fun matchesQuery(row: JSONObject, query: String, fields: List<String>): Boolean {
+            for (field in fields) {
+                val eq = extractParam(query, "$field=eq.")
+                if (eq != null && row.optString(field) != eq) return false
+            }
+            val orClause = extractOrClause(query)
+            if (orClause != null) {
+                val parts = orClause.split(',')
+                val matchedAny = parts.any { part ->
+                    val eqIdx = part.indexOf(".eq.")
+                    if (eqIdx <= 0) false
+                    else {
+                        val f = part.substring(0, eqIdx)
+                        val v = part.substring(eqIdx + 4)
+                        row.optString(f) == v
+                    }
+                }
+                if (!matchedAny) return false
+            }
+            return true
+        }
+
+        private fun extractOrClause(query: String): String? {
+            val idx = query.indexOf("or=(")
             if (idx < 0) return null
-            val rest = query.substring(idx + prefix.length)
-            val amp = rest.indexOf('&')
-            return if (amp >= 0) rest.substring(0, amp) else rest
+            val rest = query.substring(idx + 4)
+            val close = rest.indexOf(')')
+            return if (close >= 0) rest.substring(0, close) else null
         }
+
+        private fun extractParam(query: String, prefix: String): String? =
+            query.split('&').firstOrNull { it.startsWith(prefix) }?.removePrefix(prefix)
     }
 
     @Test
@@ -272,6 +355,168 @@ class HisabIdAndPerformanceTest {
         val result = repo.ensureHisabIdAndProfile("Alice", "", false)
         assertTrue(result.isFailure)
         assertEquals(0, genCalls.get())
+    }
+
+    @Test
+    fun databaseInsertFailureOrMissingTableNeverReportsSuccessAndAllowsRetry() = runBlocking {
+        val api = FakeSocialRemoteApi()
+        api.failWriteOnTable["public_profiles"] = IllegalStateException(
+            "Supabase UPSERT /public_profiles failed (404): Could not find the table 'public.public_profiles' in the schema cache",
+        )
+        val repo = SocialRepository(
+            context = null,
+            remoteApi = api,
+            idGenerator = { "HSB7K92MP" },
+        )
+
+        val failedAttempt = repo.ensureHisabIdAndProfile("Alice Rahman", "", false)
+        assertTrue(failedAttempt.isFailure)
+        assertTrue(failedAttempt.exceptionOrNull()?.message.orEmpty().contains("public_profiles"))
+
+        // Fix DB and retry -> preserves the already claimed ID in hisab_ids and succeeds cleanly.
+        api.failWriteOnTable.clear()
+        val retryAttempt = repo.ensureHisabIdAndProfile("Alice Rahman", "", false)
+        assertTrue(retryAttempt.isSuccess)
+        assertEquals("HSB7K92MP", retryAttempt.getOrNull())
+        assertEquals(1, api.insertedHisabIds.size)
+        assertEquals("HSB7K92MP", api.publicProfiles["uid-alice-1"]?.optString("hisab_id"))
+    }
+
+    @Test
+    fun lookupUserByHisabIdFindsNormalizedTargetHidesSelfAndBlockedAndPropagatesSchemaError() = runBlocking {
+        val api = FakeSocialRemoteApi()
+        api.hisabIds["ALICE111"] = JSONObject().put("hisab_id", "ALICE111").put("uid", "uid-alice-1")
+        api.publicProfiles["uid-alice-1"] = JSONObject()
+            .put("uid", "uid-alice-1")
+            .put("hisab_id", "ALICE111")
+            .put("display_name", "Alice Rahman")
+        // Bob only exists in public_profiles (tests fallback lookup)
+        api.publicProfiles["uid-bob-2"] = JSONObject()
+            .put("uid", "uid-bob-2")
+            .put("hisab_id", "BOB22288")
+            .put("display_name", "Bob Hasan")
+
+        val repo = SocialRepository(context = null, remoteApi = api)
+
+        // Lookup Bob with hyphenated/lowercase formatting
+        val foundBob = repo.lookupUserByHisabId("bob-22288")
+        assertTrue(foundBob.isSuccess)
+        assertEquals("uid-bob-2", foundBob.getOrNull()?.uid)
+        assertEquals("Bob Hasan", foundBob.getOrNull()?.displayName)
+
+        // Self lookup returns null without error
+        val selfLookup = repo.lookupUserByHisabId("ALICE111")
+        assertTrue(selfLookup.isSuccess)
+        assertEquals(null, selfLookup.getOrNull())
+
+        // Blocking Bob hides him from lookup
+        api.blocks["uid-alice-1_uid-bob-2"] = JSONObject()
+            .put("id", "uid-alice-1_uid-bob-2")
+            .put("blocker_uid", "uid-alice-1")
+            .put("blocked_uid", "uid-bob-2")
+        val blockedLookup = repo.lookupUserByHisabId("BOB22288")
+        assertTrue(blockedLookup.isSuccess)
+        assertEquals(null, blockedLookup.getOrNull())
+
+        // Schema cache / table error propagates as failure instead of false "not found"
+        api.failNextWith = IllegalStateException("PGRST205 Could not find the table 'public.hisab_ids' in the schema cache")
+        val errLookup = repo.lookupUserByHisabId("BOB22288")
+        assertTrue(errLookup.isFailure)
+    }
+
+    @Test
+    fun friendRequestSendAcceptRejectDuplicateAndAuthorizationFlowsWorkEndToEnd() = runBlocking {
+        val alice = HisabUser("uid-alice-1", "alice@example.com", "Alice Rahman", null)
+        val bob = HisabUser("uid-bob-2", "bob@example.com", "Bob Hasan", null)
+        val carol = HisabUser("uid-carol-3", "carol@example.com", "Carol Khan", null)
+        val api = FakeSocialRemoteApi(currentUser = alice)
+        val alicePub = PublicProfileDoc(uid = alice.uid, hisabId = "ALICE111", displayName = "Alice Rahman")
+        val bobPub = PublicProfileDoc(uid = bob.uid, hisabId = "BOB22288", displayName = "Bob Hasan")
+        val carolPub = PublicProfileDoc(uid = carol.uid, hisabId = "CAROL333", displayName = "Carol Khan")
+        api.publicProfiles[alice.uid] = JSONObject()
+            .put("uid", alice.uid).put("hisab_id", alicePub.hisabId).put("display_name", alicePub.displayName)
+        api.publicProfiles[bob.uid] = JSONObject()
+            .put("uid", bob.uid).put("hisab_id", bobPub.hisabId).put("display_name", bobPub.displayName)
+        api.publicProfiles[carol.uid] = JSONObject()
+            .put("uid", carol.uid).put("hisab_id", carolPub.hisabId).put("display_name", carolPub.displayName)
+
+        val repo = SocialRepository(context = null, remoteApi = api)
+
+        // 1. Self request is rejected
+        val selfReq = repo.sendFriendRequest(alicePub, alicePub)
+        assertTrue(selfReq.isFailure)
+        assertEquals(SocialValidationError.SELF_ACTION.name, selfReq.exceptionOrNull()?.message)
+
+        // 2. Alice sends request to Bob
+        val sendToBob = repo.sendFriendRequest(alicePub, bobPub)
+        assertTrue(sendToBob.isSuccess)
+        assertEquals(1, api.friendRequests.size)
+
+        // 3. Duplicate outgoing request to Bob is blocked
+        val dupOutgoing = repo.sendFriendRequest(alicePub, bobPub)
+        assertTrue(dupOutgoing.isFailure)
+        assertEquals(SocialValidationError.PENDING_OUTGOING.name, dupOutgoing.exceptionOrNull()?.message)
+
+        // 4. Alice cannot accept her own outgoing request (authorization)
+        val outgoingReq = repo.loadSocialState().getOrThrow().outgoingFriendRequests.single()
+        val selfAccept = repo.respondFriendRequest(outgoingReq, accept = true)
+        assertTrue(selfAccept.isFailure)
+
+        // 5. Switch to Bob: Bob sees incoming request and cannot send reverse duplicate
+        api.currentUser = bob
+        val reverseAttempt = repo.sendFriendRequest(bobPub, alicePub)
+        assertTrue(reverseAttempt.isFailure)
+        assertEquals(SocialValidationError.PENDING_INCOMING.name, reverseAttempt.exceptionOrNull()?.message)
+
+        // 6. Carol cannot accept Alice->Bob request
+        api.currentUser = carol
+        val unauthorizedAccept = repo.respondFriendRequest(outgoingReq, accept = true)
+        assertTrue(unauthorizedAccept.isFailure)
+
+        // 7. Bob accepts Alice->Bob request -> creates canonical friendship
+        api.currentUser = bob
+        val acceptRes = repo.respondFriendRequest(outgoingReq, accept = true)
+        assertTrue(acceptRes.isSuccess)
+        val bobSocial = repo.loadSocialState().getOrThrow()
+        assertEquals(1, bobSocial.friends.size)
+        assertTrue(bobSocial.incomingFriendRequests.isEmpty())
+        assertEquals("uid-alice-1", bobSocial.friends.single().uid1)
+        assertEquals("uid-bob-2", bobSocial.friends.single().uid2)
+
+        // 8. Sending request to an existing friend is rejected
+        api.currentUser = alice
+        val alreadyFriendsReq = repo.sendFriendRequest(alicePub, bobPub)
+        assertTrue(alreadyFriendsReq.isFailure)
+        assertEquals(SocialValidationError.ALREADY_FRIENDS.name, alreadyFriendsReq.exceptionOrNull()?.message)
+
+        // 9. Alice sends request to Carol, Carol rejects -> REJECTED & no friendship created
+        assertTrue(repo.sendFriendRequest(alicePub, carolPub).isSuccess)
+        api.currentUser = carol
+        val carolIncoming = repo.loadSocialState().getOrThrow().incomingFriendRequests.single()
+        assertTrue(repo.respondFriendRequest(carolIncoming, accept = false).isSuccess)
+        val carolAfterReject = repo.loadSocialState().getOrThrow()
+        assertTrue(carolAfterReject.friends.isEmpty())
+        assertTrue(carolAfterReject.incomingFriendRequests.isEmpty())
+        assertEquals("REJECTED", api.friendRequests[carolIncoming.id]?.optString("status"))
+
+        // 10. Simulate race condition 23505 conflict on reverse pending request
+        api.currentUser = alice
+        api.friendRequests["uid-carol-3_uid-alice-1"] = JSONObject()
+            .put("id", "uid-carol-3_uid-alice-1")
+            .put("from_uid", carol.uid)
+            .put("to_uid", alice.uid)
+            .put("status", "PENDING")
+        // Verify pre-check catches incoming request cleanly
+        val incomingCheck = repo.sendFriendRequest(alicePub, carolPub)
+        assertTrue(incomingCheck.isFailure)
+        assertEquals(SocialValidationError.PENDING_INCOMING.name, incomingCheck.exceptionOrNull()?.message)
+
+        // Also verify DB 23505 conflict fallback translation on insert
+        api.friendRequests.remove("uid-carol-3_uid-alice-1")
+        api.simulateConflictOnFriendRequestInsert = true
+        val conflictRes = repo.sendFriendRequest(alicePub, carolPub)
+        assertTrue(conflictRes.isFailure)
+        assertEquals(SocialValidationError.PENDING_OUTGOING.name, conflictRes.exceptionOrNull()?.message)
     }
 
     @Test

@@ -168,14 +168,40 @@ create policy "journal_owner_all"
 -- 2. Social Identity, Friends, Blocks & Monitoring Permissions
 -- ----------------------------------------------------------------------------
 
+create table if not exists public.hisab_ids (
+  hisab_id text primary key check (hisab_id ~ '^[A-Z0-9]{6,12}$'),
+  uid uuid not null references auth.users (id) on delete cascade,
+  claimed_at timestamptz not null default now()
+);
+
+drop index if exists public.idx_hisab_ids_uid;
+create unique index if not exists idx_hisab_ids_uid_unique
+  on public.hisab_ids (uid);
+
+alter table public.hisab_ids enable row level security;
+drop policy if exists "hisab_ids_read_auth" on public.hisab_ids;
+create policy "hisab_ids_read_auth"
+  on public.hisab_ids for select
+  to authenticated
+  using (true);
+
+drop policy if exists "hisab_ids_claim_owner" on public.hisab_ids;
+create policy "hisab_ids_claim_owner"
+  on public.hisab_ids for insert
+  to authenticated
+  with check (auth.uid() = uid);
+
 create table if not exists public.public_profiles (
   uid uuid primary key references auth.users (id) on delete cascade,
-  hisab_id text not null unique,
+  hisab_id text not null unique check (hisab_id ~ '^[A-Z0-9]{6,12}$'),
   display_name text not null default 'Hisab User',
   photo_data_uri text not null default '',
   monitoring_enabled boolean not null default false,
   updated_at timestamptz not null default now()
 );
+
+create index if not exists idx_public_profiles_hisab_id
+  on public.public_profiles (hisab_id);
 
 drop trigger if exists trg_public_profiles_updated_at on public.public_profiles;
 create trigger trg_public_profiles_updated_at
@@ -193,110 +219,42 @@ drop policy if exists "public_profiles_write_owner" on public.public_profiles;
 create policy "public_profiles_write_owner"
   on public.public_profiles for insert
   to authenticated
-  with check (auth.uid() = uid);
+  with check (
+    auth.uid() = uid
+    and exists (
+      select 1 from public.hisab_ids h
+      where h.hisab_id = public_profiles.hisab_id
+        and h.uid = auth.uid()
+    )
+  );
 
 drop policy if exists "public_profiles_update_owner" on public.public_profiles;
 create policy "public_profiles_update_owner"
   on public.public_profiles for update
   to authenticated
   using (auth.uid() = uid)
-  with check (auth.uid() = uid);
-
-create table if not exists public.hisab_ids (
-  hisab_id text primary key,
-  uid uuid not null references auth.users (id) on delete cascade,
-  claimed_at timestamptz not null default now()
-);
-
-create index if not exists idx_hisab_ids_uid
-  on public.hisab_ids (uid);
-
-alter table public.hisab_ids enable row level security;
-drop policy if exists "hisab_ids_read_auth" on public.hisab_ids;
-create policy "hisab_ids_read_auth"
-  on public.hisab_ids for select
-  to authenticated
-  using (true);
-
-drop policy if exists "hisab_ids_claim_owner" on public.hisab_ids;
-create policy "hisab_ids_claim_owner"
-  on public.hisab_ids for insert
-  to authenticated
-  with check (auth.uid() = uid);
-
-create table if not exists public.friend_requests (
-  id text primary key,
-  from_uid uuid not null references auth.users (id) on delete cascade,
-  from_hisab_id text not null default '',
-  from_name text not null default '',
-  to_uid uuid not null references auth.users (id) on delete cascade,
-  to_hisab_id text not null default '',
-  to_name text not null default '',
-  status text not null default 'PENDING' check (status in ('PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED')),
-  participants uuid[] not null,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-drop trigger if exists trg_friend_requests_updated_at on public.friend_requests;
-create trigger trg_friend_requests_updated_at
-  before update on public.friend_requests
-  for each row execute function public.set_updated_at();
-
-alter table public.friend_requests enable row level security;
-drop policy if exists "friend_requests_select_participant" on public.friend_requests;
-create policy "friend_requests_select_participant"
-  on public.friend_requests for select
-  to authenticated
-  using (auth.uid() = from_uid or auth.uid() = to_uid);
-
-drop policy if exists "friend_requests_insert_sender" on public.friend_requests;
-create policy "friend_requests_insert_sender"
-  on public.friend_requests for insert
-  to authenticated
-  with check (auth.uid() = from_uid and from_uid <> to_uid);
-
-drop policy if exists "friend_requests_update_recipient" on public.friend_requests;
-create policy "friend_requests_update_recipient"
-  on public.friend_requests for update
-  to authenticated
-  using (auth.uid() = to_uid)
-  with check (auth.uid() = to_uid);
-
-drop policy if exists "friend_requests_delete_participant" on public.friend_requests;
-create policy "friend_requests_delete_participant"
-  on public.friend_requests for delete
-  to authenticated
-  using (auth.uid() = from_uid or auth.uid() = to_uid);
-
-create table if not exists public.friendships (
-  id text primary key,
-  users uuid[] not null,
-  uid1 uuid not null references auth.users (id) on delete cascade,
-  uid1_name text not null default '',
-  uid1_hisab_id text not null default '',
-  uid1_photo_data_uri text not null default '',
-  uid2 uuid not null references auth.users (id) on delete cascade,
-  uid2_name text not null default '',
-  uid2_hisab_id text not null default '',
-  uid2_photo_data_uri text not null default '',
-  created_at timestamptz not null default now()
-);
-
-alter table public.friendships enable row level security;
-drop policy if exists "friendships_participant_all" on public.friendships;
-create policy "friendships_participant_all"
-  on public.friendships for all
-  to authenticated
-  using (auth.uid() = uid1 or auth.uid() = uid2)
-  with check (auth.uid() = uid1 or auth.uid() = uid2);
+  with check (
+    auth.uid() = uid
+    and exists (
+      select 1 from public.hisab_ids h
+      where h.hisab_id = public_profiles.hisab_id
+        and h.uid = auth.uid()
+    )
+  );
 
 create table if not exists public.blocks (
   id text primary key,
   blocker_uid uuid not null references auth.users (id) on delete cascade,
   blocked_uid uuid not null references auth.users (id) on delete cascade,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint chk_blocks_no_self check (blocker_uid <> blocked_uid)
 );
+
+create unique index if not exists idx_blocks_pair
+  on public.blocks (blocker_uid, blocked_uid);
+
+create index if not exists idx_blocks_blocked_uid
+  on public.blocks (blocked_uid);
 
 alter table public.blocks enable row level security;
 drop policy if exists "blocks_select_participant" on public.blocks;
@@ -316,6 +274,136 @@ create policy "blocks_delete_blocker"
   on public.blocks for delete
   to authenticated
   using (auth.uid() = blocker_uid);
+
+create table if not exists public.friendships (
+  id text primary key,
+  users uuid[] not null,
+  uid1 uuid not null references auth.users (id) on delete cascade,
+  uid1_name text not null default '',
+  uid1_hisab_id text not null default '',
+  uid1_photo_data_uri text not null default '',
+  uid2 uuid not null references auth.users (id) on delete cascade,
+  uid2_name text not null default '',
+  uid2_hisab_id text not null default '',
+  uid2_photo_data_uri text not null default '',
+  created_at timestamptz not null default now(),
+  constraint chk_friendships_canonical_order check (uid1 < uid2)
+);
+
+create unique index if not exists idx_friendships_uid_pair
+  on public.friendships (uid1, uid2);
+
+create index if not exists idx_friendships_uid1
+  on public.friendships (uid1);
+
+create index if not exists idx_friendships_uid2
+  on public.friendships (uid2);
+
+create table if not exists public.friend_requests (
+  id text primary key,
+  from_uid uuid not null references auth.users (id) on delete cascade,
+  from_hisab_id text not null default '',
+  from_name text not null default '',
+  to_uid uuid not null references auth.users (id) on delete cascade,
+  to_hisab_id text not null default '',
+  to_name text not null default '',
+  status text not null default 'PENDING' check (status in ('PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED')),
+  participants uuid[] not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint chk_friend_requests_no_self check (from_uid <> to_uid)
+);
+
+create index if not exists idx_friend_requests_from_status
+  on public.friend_requests (from_uid, status);
+
+create index if not exists idx_friend_requests_to_status
+  on public.friend_requests (to_uid, status);
+
+create unique index if not exists idx_friend_requests_unique_pending_pair
+  on public.friend_requests (least(from_uid, to_uid), greatest(from_uid, to_uid))
+  where (status = 'PENDING');
+
+drop trigger if exists trg_friend_requests_updated_at on public.friend_requests;
+create trigger trg_friend_requests_updated_at
+  before update on public.friend_requests
+  for each row execute function public.set_updated_at();
+
+alter table public.friend_requests enable row level security;
+drop policy if exists "friend_requests_select_participant" on public.friend_requests;
+create policy "friend_requests_select_participant"
+  on public.friend_requests for select
+  to authenticated
+  using (auth.uid() = from_uid or auth.uid() = to_uid);
+
+drop policy if exists "friend_requests_insert_sender" on public.friend_requests;
+create policy "friend_requests_insert_sender"
+  on public.friend_requests for insert
+  to authenticated
+  with check (
+    auth.uid() = from_uid
+    and from_uid <> to_uid
+    and status = 'PENDING'
+    and not exists (
+      select 1 from public.blocks b
+      where (b.blocker_uid = from_uid and b.blocked_uid = to_uid)
+         or (b.blocker_uid = to_uid and b.blocked_uid = from_uid)
+    )
+    and not exists (
+      select 1 from public.friendships f
+      where f.uid1 = least(from_uid, to_uid)
+        and f.uid2 = greatest(from_uid, to_uid)
+    )
+  );
+
+drop policy if exists "friend_requests_update_recipient" on public.friend_requests;
+create policy "friend_requests_update_recipient"
+  on public.friend_requests for update
+  to authenticated
+  using (auth.uid() = to_uid and status = 'PENDING')
+  with check (auth.uid() = to_uid and status in ('ACCEPTED', 'REJECTED'));
+
+drop policy if exists "friend_requests_delete_participant" on public.friend_requests;
+create policy "friend_requests_delete_participant"
+  on public.friend_requests for delete
+  to authenticated
+  using (auth.uid() = from_uid or auth.uid() = to_uid);
+
+alter table public.friendships enable row level security;
+drop policy if exists "friendships_participant_all" on public.friendships;
+drop policy if exists "friendships_participant_select" on public.friendships;
+create policy "friendships_participant_select"
+  on public.friendships for select
+  to authenticated
+  using (auth.uid() = uid1 or auth.uid() = uid2);
+
+drop policy if exists "friendships_participant_insert" on public.friendships;
+create policy "friendships_participant_insert"
+  on public.friendships for insert
+  to authenticated
+  with check (
+    (auth.uid() = uid1 or auth.uid() = uid2)
+    and uid1 < uid2
+    and exists (
+      select 1 from public.friend_requests fr
+      where fr.status = 'ACCEPTED'
+        and ((fr.from_uid = uid1 and fr.to_uid = uid2)
+          or (fr.from_uid = uid2 and fr.to_uid = uid1))
+    )
+  );
+
+drop policy if exists "friendships_participant_update" on public.friendships;
+create policy "friendships_participant_update"
+  on public.friendships for update
+  to authenticated
+  using (auth.uid() = uid1 or auth.uid() = uid2)
+  with check ((auth.uid() = uid1 or auth.uid() = uid2) and uid1 < uid2);
+
+drop policy if exists "friendships_participant_delete" on public.friendships;
+create policy "friendships_participant_delete"
+  on public.friendships for delete
+  to authenticated
+  using (auth.uid() = uid1 or auth.uid() = uid2);
 
 create table if not exists public.monitoring_requests (
   id text primary key,
@@ -754,4 +842,59 @@ create policy "ai_usage_log_owner_insert"
   on public.ai_usage_log for insert
   to authenticated
   with check (auth.uid() = user_id);
+
+-- ----------------------------------------------------------------------------
+-- 7. Least-Privilege Role Grants & PostgREST Schema Cache Reload
+-- ----------------------------------------------------------------------------
+
+grant usage on schema public to authenticated;
+
+revoke all on
+  public.profiles,
+  public.accounts,
+  public.transactions,
+  public.budgets,
+  public.journal_entries,
+  public.public_profiles,
+  public.hisab_ids,
+  public.friend_requests,
+  public.friendships,
+  public.blocks,
+  public.monitoring_requests,
+  public.monitoring_grants,
+  public.monitoring_logs,
+  public.shared_views,
+  public.shared_groups,
+  public.shared_group_expenses,
+  public.shared_group_settlements,
+  public.shared_group_adjustments,
+  public.muted_senders,
+  public.friend_reminders,
+  public.ai_usage_log
+from anon;
+
+grant select, insert, update, delete on
+  public.profiles,
+  public.accounts,
+  public.transactions,
+  public.budgets,
+  public.journal_entries,
+  public.friend_requests,
+  public.friendships,
+  public.monitoring_requests,
+  public.monitoring_grants,
+  public.shared_views,
+  public.shared_groups,
+  public.shared_group_expenses,
+  public.shared_group_settlements,
+  public.shared_group_adjustments,
+  public.muted_senders,
+  public.friend_reminders
+to authenticated;
+
+grant select, insert, update on public.public_profiles to authenticated;
+grant select, insert, delete on public.blocks to authenticated;
+grant select, insert on public.hisab_ids, public.monitoring_logs, public.ai_usage_log to authenticated;
+
+notify pgrst, 'reload schema';
 
