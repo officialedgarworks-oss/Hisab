@@ -71,7 +71,7 @@ jobs:
           fi
           echo "Inputs validated: version=$VERSION_NAME tag=$RELEASE_TAG"
 
-      - name: Configure Supabase environment
+      - name: Configure and validate Supabase & Web OAuth environment
         shell: bash
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -80,23 +80,49 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          URL_CLEAN="${SUPABASE_URL:-}"
-          KEY_CLEAN="${SUPABASE_ANON_KEY:-}"
-          WEB_CLIENT_CLEAN="${GOOGLE_WEB_CLIENT_ID:-}"
-          if [ -z "$URL_CLEAN" ] || [ -z "$KEY_CLEAN" ]; then
-            echo "::warning::SUPABASE_URL or SUPABASE_ANON_KEY GitHub Secret is empty. App will build in offline/guest mode until both secrets are configured under Settings -> Secrets and variables -> Actions."
-            echo "SUPABASE_STATUS=Not configured (add SUPABASE_URL & SUPABASE_ANON_KEY secrets)" >> "$GITHUB_ENV"
-          else
-            echo "SUPABASE_STATUS=Configured" >> "$GITHUB_ENV"
-          fi
-          if [ -z "$WEB_CLIENT_CLEAN" ]; then
-            echo "::warning::GOOGLE_WEB_CLIENT_ID GitHub Secret is empty. Native Google Sign-In requires the Google OAuth Web Application Client ID."
-          fi
-          {
-            printf 'SUPABASE_URL=%s\n' "$URL_CLEAN"
-            printf 'SUPABASE_ANON_KEY=%s\n' "$KEY_CLEAN"
-            printf 'GOOGLE_WEB_CLIENT_ID=%s\n' "$WEB_CLIENT_CLEAN"
-          } > .env
+          python3 - <<'PY'
+          import os, re, sys
+
+          def clean(name: str) -> str:
+              val = os.environ.get(name, "").strip()
+              if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+                  val = val[1:-1].strip()
+              return val
+
+          url = clean("SUPABASE_URL")
+          anon_key = clean("SUPABASE_ANON_KEY")
+          web_client_id = clean("GOOGLE_WEB_CLIENT_ID")
+
+          errors = []
+          if not url.startswith("https://") or len(url) <= 8 or any(c.isspace() for c in url) or "YOUR_" in url.upper():
+              errors.append("SUPABASE_URL secret is missing or invalid (must be an https:// URL).")
+          if not anon_key or any(c.isspace() for c in anon_key) or "YOUR_" in anon_key.upper():
+              errors.append("SUPABASE_ANON_KEY secret is missing or invalid.")
+          if (
+              not web_client_id
+              or not web_client_id.endswith(".apps.googleusercontent.com")
+              or "-" not in web_client_id.removesuffix(".apps.googleusercontent.com")
+              or any(c.isspace() for c in web_client_id)
+              or web_client_id.upper().startswith("GOCSPX-")
+              or "YOUR_" in web_client_id.upper()
+          ):
+              errors.append(
+                  "GOOGLE_WEB_CLIENT_ID secret is missing or invalid (must be your Google OAuth Web Client ID ending in .apps.googleusercontent.com)."
+              )
+
+          if errors:
+              for err in errors:
+                  print(f"::error::{err}", file=sys.stderr)
+              sys.exit(1)
+
+          with open(".env", "w", encoding="utf-8") as f:
+              f.write(f"SUPABASE_URL={url}\n")
+              f.write(f"SUPABASE_ANON_KEY={anon_key}\n")
+              f.write(f"GOOGLE_WEB_CLIENT_ID={web_client_id}\n")
+
+          print("Validated SUPABASE_URL, SUPABASE_ANON_KEY, and GOOGLE_WEB_CLIENT_ID and wrote .env cleanly.")
+          PY
+          echo "SUPABASE_STATUS=Configured" >> "$GITHUB_ENV"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -131,30 +157,38 @@ jobs:
         shell: bash
         run: chmod +x ./gradlew
 
-      - name: Configure debug keystore
+      - name: Configure and verify debug keystore
+        if: ${{ inputs.build_type == 'debug' }}
         shell: bash
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          EXPECTED_DEBUG_SHA1: ${{ vars.EXPECTED_DEBUG_SHA1 }}
         run: |
           set -euo pipefail
-          if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
-            umask 077
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
-            chmod 600 debug.keystore
-            echo "Decoded stable debug.keystore from secret."
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair \
-              -keystore debug.keystore \
-              -storetype PKCS12 \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            echo "Generated debug keystore for APK signing."
+          EXPECTED_SHA1="${EXPECTED_DEBUG_SHA1:-2F:1E:D0:81:B1:8E:B0:06:DD:21:E9:91:77:81:37:F0:13:73:59:27}"
+          EXPECTED_SHA1_UPPER="$(printf '%s' "$EXPECTED_SHA1" | tr '[:lower:]' '[:upper:]')"
+
+          if [ -z "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::Missing DEBUG_KEYSTORE_BASE64 GitHub Secret. Refusing to generate an ephemeral debug.keystore because Google Sign-In requires a consistent SHA-1 matching Android OAuth client ($EXPECTED_SHA1_UPPER)."
+            exit 1
           fi
+
+          umask 077
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+          chmod 600 debug.keystore
+
+          KEYSTORE_INFO="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey)"
+          ACTUAL_SHA1="$(printf '%s\n' "$KEYSTORE_INFO" | sed -n 's/^[[:space:]]*SHA1:[[:space:]]*//p' | head -n 1 | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+          if [ -z "$ACTUAL_SHA1" ]; then
+            echo "::error::Decoded debug.keystore does not contain a readable SHA-1 for alias 'androiddebugkey' with standard Android debug storepass."
+            exit 1
+          fi
+          if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1_UPPER" ]; then
+            echo "::error::debug.keystore SHA-1 mismatch! Expected '$EXPECTED_SHA1_UPPER', got '$ACTUAL_SHA1'. Update DEBUG_KEYSTORE_BASE64 (or EXPECTED_DEBUG_SHA1 repo variable) to match your Google Cloud Android OAuth client."
+            exit 1
+          fi
+
+          echo "Verified consistent debug.keystore (SHA-1: $ACTUAL_SHA1)."
 
       - name: Configure release keystore
         if: ${{ inputs.build_type == 'release' }}
@@ -217,12 +251,14 @@ jobs:
             ./gradlew :app:assembleDebug --no-daemon
           fi
 
-      - name: Verify APK & stage release assets
+      - name: Verify APK, BuildConfig & stage release assets
         shell: bash
         env:
           BUILD_TYPE: ${{ inputs.build_type }}
           VERSION_NAME: ${{ inputs.version_name }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          EXPECTED_DEBUG_SHA1: ${{ vars.EXPECTED_DEBUG_SHA1 }}
+          EXPECTED_RELEASE_SHA1: ${{ vars.EXPECTED_RELEASE_SHA1 }}
         run: |
           set -euo pipefail
           if [ "$BUILD_TYPE" = "release" ]; then
@@ -232,6 +268,36 @@ jobs:
           fi
           EXPECTED_APP_ID="com.zafa.hisab"
           test -s "$RAW_APK"
+
+          # Verify BuildConfig embedded valid non-empty Supabase & Web OAuth config without printing secrets.
+          BUILD_CONFIG_FILE="app/build/generated/source/buildConfig/$BUILD_TYPE/com/zafa/hisab/BuildConfig.java"
+          BUILD_CONFIG_FILE="$BUILD_CONFIG_FILE" python3 - <<'PY'
+          import os, re, sys
+
+          bc_path = os.environ["BUILD_CONFIG_FILE"]
+          if not os.path.isfile(bc_path):
+              print(f"::error::Missing generated BuildConfig at {bc_path}", file=sys.stderr)
+              sys.exit(1)
+
+          txt = open(bc_path, encoding="utf-8").read()
+          def read_field(name: str) -> str:
+              m = re.search(rf'public static final String {name}\s*=\s*"(.*?)";', txt)
+              return m.group(1) if m else ""
+
+          url = read_field("SUPABASE_URL")
+          anon = read_field("SUPABASE_ANON_KEY")
+          web_id = read_field("GOOGLE_WEB_CLIENT_ID")
+          if not url.startswith("https://"):
+              print("::error::Compiled BuildConfig.SUPABASE_URL is invalid.", file=sys.stderr)
+              sys.exit(1)
+          if not anon:
+              print("::error::Compiled BuildConfig.SUPABASE_ANON_KEY is empty.", file=sys.stderr)
+              sys.exit(1)
+          if not web_id.endswith(".apps.googleusercontent.com") or "-" not in web_id.removesuffix(".apps.googleusercontent.com"):
+              print("::error::Compiled BuildConfig.GOOGLE_WEB_CLIENT_ID is missing or invalid.", file=sys.stderr)
+              sys.exit(1)
+          print("Verified BuildConfig.java contains valid Supabase and Google Web OAuth configuration.")
+          PY
 
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$SDK_ROOT/build-tools/37.0.0"
@@ -264,6 +330,24 @@ jobs:
           PY
           )"
           eval "$CERT_EXPORTS"
+
+          if [ -z "${CERT_SHA1_COLON:-}" ]; then
+            echo "::error::Failed to verify APK signing certificate SHA-1."
+            exit 1
+          fi
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            EXPECTED_SHA1_UPPER="$(printf '%s' "${EXPECTED_DEBUG_SHA1:-2F:1E:D0:81:B1:8E:B0:06:DD:21:E9:91:77:81:37:F0:13:73:59:27}" | tr '[:lower:]' '[:upper:]')"
+            if [ "$CERT_SHA1_COLON" != "$EXPECTED_SHA1_UPPER" ]; then
+              echo "::error::Signed debug APK SHA-1 '$CERT_SHA1_COLON' does not match registered Android OAuth SHA-1 '$EXPECTED_SHA1_UPPER'."
+              exit 1
+            fi
+          elif [ -n "${EXPECTED_RELEASE_SHA1:-}" ]; then
+            EXPECTED_REL_UPPER="$(printf '%s' "$EXPECTED_RELEASE_SHA1" | tr '[:lower:]' '[:upper:]')"
+            if [ "$CERT_SHA1_COLON" != "$EXPECTED_REL_UPPER" ]; then
+              echo "::error::Signed release APK SHA-1 '$CERT_SHA1_COLON' does not match EXPECTED_RELEASE_SHA1 '$EXPECTED_REL_UPPER'."
+              exit 1
+            fi
+          fi
 
           STAGE_DIR="$RUNNER_TEMP/hisab-apk"
           rm -rf "$STAGE_DIR"

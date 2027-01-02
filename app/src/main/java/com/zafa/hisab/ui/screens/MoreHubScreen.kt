@@ -40,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,7 +88,24 @@ fun MoreHubScreen(
     onOpenAiAgent: (startVoice: Boolean) -> Unit = {},
 ) {
     val s = state.strings
-    val fs = friendsAndTransitionStringsFor(state.prefs.language)
+    val fs = remember(state.prefs.language) { friendsAndTransitionStringsFor(state.prefs.language) }
+    val aiS = remember(state.prefs.language) { com.zafa.hisab.i18n.aiAgentStringsFor(state.prefs.language) }
+    val dueItems = remember(state.bills, state.debts, state.accounts, state.accountBalances) {
+        HisabDueCalculator.buildDueItems(
+            bills = state.bills,
+            debts = state.debts,
+            accounts = state.accounts,
+            accountBalances = state.accountBalances,
+        )
+    }
+    val overdueCount = remember(dueItems) { dueItems.count { it.urgency == DueUrgency.OVERDUE } }
+    val orderedTools = remember(state.profileConfig.moreToolOrder) {
+        state.profileConfig.moreToolOrder
+            .filter { it in listOf(MoreToolId.PLAN_BUDGETS, MoreToolId.DUES_DEBTS, MoreToolId.RECURRING, MoreToolId.JOURNAL, MoreToolId.SPLITTER) }
+            .ifEmpty {
+                listOf(MoreToolId.PLAN_BUDGETS, MoreToolId.DUES_DEBTS, MoreToolId.RECURRING, MoreToolId.JOURNAL, MoreToolId.SPLITTER)
+            }
+    }
     val extra = LocalHisabExtraColors.current
     val mode = LocalHisabModeDesignSystem.current
     val reduced = LocalReducedMotion.current
@@ -109,7 +127,7 @@ fun MoreHubScreen(
         verticalArrangement = Arrangement.spacedBy(mode.sectionGap),
     ) {
         // Editorial Screen Title + Active Experience Profile Pill
-        item {
+        item(key = "more_header") {
             val profileCfg = state.profileConfig
             val profileAccent = mode.primaryAccent
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -156,7 +174,7 @@ fun MoreHubScreen(
         }
 
         // Compact Account / Sync Summary Card
-        item {
+        item(key = "more_sync_summary") {
             val syncKey = when {
                 state.isSyncing -> "syncing"
                 state.syncError != null -> "error"
@@ -169,7 +187,6 @@ fun MoreHubScreen(
                 elevated = true,
                 contentPadding = 16.dp,
                 modifier = Modifier
-                    .velocityTilt(maxDegrees = 4.0f)
                     .testTag("more_sync_summary_card"),
             ) {
                 Row(
@@ -258,8 +275,7 @@ fun MoreHubScreen(
         }
 
         // Highlighted Hisab AI Assistant Entry
-        item {
-            val aiS = com.zafa.hisab.i18n.aiAgentStringsFor(state.prefs.language)
+        item(key = "more_ai_agent") {
             PremiumCard(
                 contentPadding = 16.dp,
                 cornerRadius = mode.cardRadius,
@@ -330,7 +346,7 @@ fun MoreHubScreen(
         }
 
         // Financial Tools Group
-        item {
+        item(key = "more_tools_group") {
             HisabStaggeredReveal(index = 1) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 HisabText(
@@ -341,18 +357,6 @@ fun MoreHubScreen(
                 )
                 PremiumCard(contentPadding = 0.dp) {
                     Column {
-                        val dueItems = HisabDueCalculator.buildDueItems(
-                            bills = state.bills,
-                            debts = state.debts,
-                            accounts = state.accounts,
-                            accountBalances = state.accountBalances,
-                        )
-                        val overdueCount = dueItems.count { it.urgency == DueUrgency.OVERDUE }
-                        val orderedTools = state.profileConfig.moreToolOrder
-                            .filter { it in listOf(MoreToolId.PLAN_BUDGETS, MoreToolId.DUES_DEBTS, MoreToolId.RECURRING, MoreToolId.JOURNAL, MoreToolId.SPLITTER) }
-                            .ifEmpty {
-                                listOf(MoreToolId.PLAN_BUDGETS, MoreToolId.DUES_DEBTS, MoreToolId.RECURRING, MoreToolId.JOURNAL, MoreToolId.SPLITTER)
-                            }
                         orderedTools.forEachIndexed { idx, tool ->
                             if (idx > 0) {
                                 HorizontalDivider(color = extra.border.copy(alpha = 0.75f), modifier = Modifier.padding(horizontal = 16.dp))
@@ -423,7 +427,7 @@ fun MoreHubScreen(
         }
 
         // Accounts & Preferences Group
-        item {
+        item(key = "more_system_group") {
             HisabStaggeredReveal(index = 2) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 HisabText(

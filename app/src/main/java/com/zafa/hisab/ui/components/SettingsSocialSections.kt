@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.window.DialogProperties
 import com.zafa.hisab.notifications.HisabNotificationChannels
@@ -57,11 +58,13 @@ import java.util.Locale
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -129,6 +132,25 @@ fun ProfileAndHisabIdCard(
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember(state.effectiveDisplayName) { mutableStateOf(state.effectiveDisplayName) }
 
+    val hisabIdText = state.socialState.myHisabId.ifBlank { state.prefs.hisabId }
+
+    LaunchedEffect(state.currentUser?.uid) {
+        if (state.currentUser != null &&
+            hisabIdText.isBlank() &&
+            !state.hisabIdLoading &&
+            state.hisabIdError == null
+        ) {
+            onClaimHisabId()
+        }
+    }
+
+    LaunchedEffect(copiedBanner) {
+        if (copiedBanner) {
+            kotlinx.coroutines.delay(2500L)
+            copiedBanner = false
+        }
+    }
+
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
@@ -168,47 +190,108 @@ fun ProfileAndHisabIdCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val hisabIdText = state.socialState.myHisabId.ifBlank { state.prefs.hisabId }
                 if (hisabIdText.isNotBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = extra.primarySoft,
-                            modifier = Modifier.testTag("profile_hisab_id_badge"),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("profile_hisab_id_badge"),
                         ) {
                             HisabText(
                                 text = "${s.hisabIdLabel}: $hisabIdText",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = extra.primary,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             )
                         }
-                        Surface(
+                        IconButton(
                             onClick = {
                                 clipboard.setText(AnnotatedString(hisabIdText))
                                 copiedBanner = true
                             },
-                            shape = RoundedCornerShape(8.dp),
-                            color = extra.subtleSurface,
                             modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .size(48.dp)
                                 .testTag("copy_hisab_id_button"),
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
-                                Icon(Icons.Outlined.ContentCopy, contentDescription = s.copyHisabIdLabel, tint = extra.primary, modifier = Modifier.size(16.dp))
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = s.copyHisabIdLabel,
+                                tint = extra.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                     if (copiedBanner) {
-                        HisabText(s.hisabIdCopiedMsg, style = MaterialTheme.typography.labelSmall, color = extra.income)
+                        HisabText(
+                            text = s.hisabIdCopiedMsg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extra.income,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.testTag("hisab_id_copied_msg"),
+                        )
+                    }
+                } else if (state.currentUser != null && state.hisabIdLoading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.testTag("profile_hisab_id_loading"),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = extra.primary,
+                        )
+                        HisabText(
+                            text = s.hisabIdCheckingLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extra.textSecondary,
+                        )
                     }
                 } else if (state.currentUser != null) {
-                    HisabText(
-                        text = s.loading,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extra.textSecondary,
-                    )
+                    val errorMsg = state.hisabIdError ?: s.hisabIdLoadErrorMsg
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        HisabText(
+                            text = errorMsg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extra.expense,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("profile_hisab_id_error"),
+                        )
+                        TextButton(
+                            onClick = onClaimHisabId,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("retry_hisab_id_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = null,
+                                tint = extra.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            HisabText(
+                                text = s.retry,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = extra.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -272,15 +355,6 @@ fun ProfileAndHisabIdCard(
                     )
                 }
             }
-        }
-
-        if (state.currentUser != null && state.socialState.myHisabId.isBlank() && state.prefs.hisabId.isBlank()) {
-            Spacer(Modifier.height(8.dp))
-            HisabSecondaryButton(
-                text = s.claimHisabIdAction,
-                onClick = onClaimHisabId,
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
 
         Spacer(Modifier.height(12.dp))

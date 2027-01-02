@@ -7,8 +7,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialCustomException
+import androidx.credentials.exceptions.GetCredentialInterruptedException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.zafa.hisab.core.ProfilePictureHelper
 import com.zafa.hisab.data.local.UserPreferences
@@ -123,6 +127,33 @@ class HisabGoogleAuthAndAvatarTest {
         )
         assertTrue(configCancel.contains("SHA-1", ignoreCase = true))
         assertTrue(configCancel.contains("com.zafa.hisab"))
+        assertTrue(configCancel.contains("28444"))
+        assertTrue(configCancel.contains("GOOGLE_WEB_CLIENT_ID"))
+
+        val customConfigErr = HisabAuthManager.classifySignInError(
+            GetCredentialCustomException(
+                "com.google.android.libraries.identity.googleid.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL",
+                "[28444] Developer console is not set up correctly",
+            ),
+        )
+        assertTrue(customConfigErr.contains("28444"))
+        assertTrue(customConfigErr.contains("com.zafa.hisab"))
+
+        val customOtherErr = HisabAuthManager.classifySignInError(
+            GetCredentialCustomException("custom.type", "Internal error 16"),
+        )
+        assertTrue(customOtherErr.contains("custom.type"))
+        assertTrue(customOtherErr.contains("Internal error 16"))
+
+        val interrupted = HisabAuthManager.classifySignInError(
+            GetCredentialInterruptedException("Interrupted"),
+        )
+        assertTrue(interrupted.contains("interrupted", ignoreCase = true))
+
+        val unsupported = HisabAuthManager.classifySignInError(
+            GetCredentialUnsupportedException("Unsupported"),
+        )
+        assertTrue(unsupported.contains("Play Services", ignoreCase = true))
 
         val noCred = HisabAuthManager.classifySignInError(NoCredentialException("None"))
         assertTrue(noCred.contains("No Google account", ignoreCase = true))
@@ -166,13 +197,62 @@ class HisabGoogleAuthAndAvatarTest {
     }
 
     @Test
-    fun webClientIdValidationAcceptsRealPatternAndRejectsInvalidValues() {
+    fun webClientIdAndSupabaseConfigValidationChecksRequiredFormats() {
         assertTrue(HisabAuthManager.isValidGoogleWebClientId("123456-abc.apps.googleusercontent.com"))
+        assertTrue(HisabAuthManager.isValidGoogleWebClientId("  \"123456-abc.apps.googleusercontent.com\"  "))
         assertFalse(HisabAuthManager.isValidGoogleWebClientId(""))
         assertFalse(HisabAuthManager.isValidGoogleWebClientId("   "))
         assertFalse(HisabAuthManager.isValidGoogleWebClientId(".apps.googleusercontent.com"))
+        assertFalse(HisabAuthManager.isValidGoogleWebClientId("missingdash.apps.googleusercontent.com"))
+        assertFalse(HisabAuthManager.isValidGoogleWebClientId("123456-abc withspace.apps.googleusercontent.com"))
+        assertFalse(HisabAuthManager.isValidGoogleWebClientId("GOCSPX-secret.apps.googleusercontent.com"))
         assertFalse(HisabAuthManager.isValidGoogleWebClientId("YOUR_CLIENT_ID.apps.googleusercontent.com"))
         assertFalse(HisabAuthManager.isValidGoogleWebClientId("not-a-google-client-id"))
+
+        assertTrue(SupabaseClient.isValidSupabaseUrl("https://example.supabase.co"))
+        assertFalse(SupabaseClient.isValidSupabaseUrl("http://insecure.supabase.co"))
+        assertFalse(SupabaseClient.isValidSupabaseUrl("https://"))
+        assertFalse(SupabaseClient.isValidSupabaseUrl("https://YOUR_PROJECT.supabase.co"))
+
+        assertTrue(SupabaseClient.isValidSupabaseAnonKey("sb_publishable_valid_key"))
+        assertFalse(SupabaseClient.isValidSupabaseAnonKey(""))
+        assertFalse(SupabaseClient.isValidSupabaseAnonKey("YOUR_ANON_KEY"))
+
+        val ready = HisabAuthManager.inspectConfiguration(
+            supabaseUrl = "https://example.supabase.co",
+            supabaseAnonKey = "sb_publishable_valid_key",
+            googleWebClientId = "123456-abc.apps.googleusercontent.com",
+        )
+        assertTrue(ready.isReady)
+
+        val missingWeb = HisabAuthManager.inspectConfiguration(
+            supabaseUrl = "https://example.supabase.co",
+            supabaseAnonKey = "sb_publishable_valid_key",
+            googleWebClientId = "",
+        )
+        assertFalse(missingWeb.isReady)
+        assertTrue(missingWeb.hasValidSupabaseUrl)
+        assertTrue(missingWeb.hasValidSupabaseAnonKey)
+        assertFalse(missingWeb.hasValidGoogleWebClientId)
+    }
+
+    @Test
+    fun explicitGoogleButtonRequestUsesGetSignInWithGoogleOptionWithServerClientIdAndNonce() {
+        val rawNonce = GoogleSignInNonce.generateRawNonce()
+        val hashedNonce = GoogleSignInNonce.hashSha256Hex(rawNonce)
+        val webClientId = "123456-abc.apps.googleusercontent.com"
+
+        val request = HisabAuthManager.buildGoogleButtonCredentialRequest(
+            webClientId = webClientId,
+            hashedNonce = hashedNonce,
+        )
+
+        assertEquals(1, request.credentialOptions.size)
+        val option = request.credentialOptions.single()
+        assertTrue(option is GetSignInWithGoogleOption)
+        val googleOption = option as GetSignInWithGoogleOption
+        assertEquals(webClientId, googleOption.serverClientId)
+        assertEquals(hashedNonce, googleOption.nonce)
     }
 
     @Test

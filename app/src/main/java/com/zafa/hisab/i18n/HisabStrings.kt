@@ -620,6 +620,8 @@ interface HisabStrings {
     val hisabIdLabel: String
     val copyHisabIdLabel: String
     val hisabIdCopiedMsg: String
+    val hisabIdCheckingLabel: String
+    val hisabIdLoadErrorMsg: String
     val hisabIdSignInNote: String
     val claimHisabIdAction: String
     val searchHisabIdHint: String
@@ -1440,7 +1442,9 @@ object EnglishStrings : HisabStrings {
     override val avatarRemovedMsg = "Profile picture removed"
     override val hisabIdLabel = "Hisab ID"
     override val copyHisabIdLabel = "Copy ID"
-    override val hisabIdCopiedMsg = "Hisab ID copied"
+    override val hisabIdCopiedMsg = "Hisab ID copied!"
+    override val hisabIdCheckingLabel = "Checking Hisab ID..."
+    override val hisabIdLoadErrorMsg = "Could not load Hisab ID."
     override val hisabIdSignInNote = "Sign in with Google to generate and share your unique Hisab ID with friends."
     override val claimHisabIdAction = "Generate Hisab ID"
     override val searchHisabIdHint = "Enter friend's exact Hisab ID"
@@ -2253,7 +2257,9 @@ object BanglaStrings : HisabStrings {
     override val avatarRemovedMsg = "প্রোফাইল ছবি সরানো হয়েছে"
     override val hisabIdLabel = "হিসাব আইডি"
     override val copyHisabIdLabel = "আইডি কপি"
-    override val hisabIdCopiedMsg = "হিসাব আইডি কপি করা হয়েছে"
+    override val hisabIdCopiedMsg = "হিসাব আইডি কপি করা হয়েছে!"
+    override val hisabIdCheckingLabel = "হিসাব আইডি যাচাই হচ্ছে..."
+    override val hisabIdLoadErrorMsg = "হিসাব আইডি লোড করা যায়নি।"
     override val hisabIdSignInNote = "আপনার স্বতন্ত্র হিসাব আইডি তৈরি ও বন্ধুদের সাথে শেয়ার করতে Google দিয়ে সাইন ইন করুন।"
     override val claimHisabIdAction = "হিসাব আইডি তৈরি করুন"
     override val searchHisabIdHint = "বন্ধুর সঠিক হিসাব আইডি লিখুন"

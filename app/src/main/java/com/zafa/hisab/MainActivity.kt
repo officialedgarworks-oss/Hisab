@@ -86,6 +86,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -498,12 +499,15 @@ private fun HisabRoot(
                 }
                 RootStage.MAIN -> {
                     val s = state.strings
-                val tabLabels = mapOf(
-                    HisabTab.HOME to s.navHome,
-                    HisabTab.LEDGER to s.navLedger,
-                    HisabTab.INSIGHTS to s.navInsights,
-                    HisabTab.MORE to s.navMore,
-                )
+                    val tabStateHolder = rememberSaveableStateHolder()
+                    val tabLabels = remember(s) {
+                        mapOf(
+                            HisabTab.HOME to s.navHome,
+                            HisabTab.LEDGER to s.navLedger,
+                            HisabTab.INSIGHTS to s.navInsights,
+                            HisabTab.MORE to s.navMore,
+                        )
+                    }
 
                 val isSubRoute = moreSubRoute != MoreSubRoute.NONE
                 if (isSubRoute) {
@@ -621,20 +625,17 @@ private fun HisabRoot(
                                             val leavingSub = targetState !is MoreSubRoute && initialState is MoreSubRoute
                                             when {
                                                 enteringSub -> {
-                                                    (slideInHorizontally(HisabMotion.enterTween(HisabMotion.NAV_MS, reduced = false)) { it / 8 } +
+                                                    (slideInHorizontally(HisabMotion.enterTween(HisabMotion.NAV_MS, reduced = false)) { it / 10 } +
                                                         fadeIn(HisabMotion.enterTween(HisabMotion.NAV_MS, reduced = false))) togetherWith
                                                         fadeOut(HisabMotion.exitTween(HisabMotion.FAST_MS, reduced = false))
                                                 }
                                                 leavingSub -> {
                                                     fadeIn(HisabMotion.enterTween(HisabMotion.NAV_MS, reduced = false)) togetherWith
-                                                        (slideOutHorizontally(HisabMotion.exitTween(HisabMotion.FAST_MS, reduced = false)) { it / 8 } +
+                                                        (slideOutHorizontally(HisabMotion.exitTween(HisabMotion.FAST_MS, reduced = false)) { it / 10 } +
                                                             fadeOut(HisabMotion.exitTween(HisabMotion.FAST_MS, reduced = false)))
                                                 }
                                                 targetState is HisabTab && initialState is HisabTab -> {
-                                                    HisabMotion.tabDirectionalTransition(
-                                                        forward = (targetState as HisabTab).ordinal >= (initialState as HisabTab).ordinal,
-                                                        reduced = false,
-                                                    )
+                                                    fadeIn(tween(90)) togetherWith fadeOut(tween(70))
                                                 }
                                                 else -> HisabMotion.tabCrossfade(reduced = false)
                                             }
@@ -672,7 +673,7 @@ private fun HisabRoot(
                                             onUpdateDisplayName = vm::updateDisplayName,
                                             onPickProfilePhotoUri = { uri -> vm.updateProfilePhoto(context, uri) },
                                             onRemoveProfilePhoto = vm::removeProfilePhoto,
-                                            onClaimHisabId = vm::ensureHisabIdClaimed,
+                                            onClaimHisabId = vm::retryHisabIdClaim,
                                             onRefreshSocial = vm::refreshSocialState,
                                             onLookupByHisabId = vm::lookupFriendByHisabId,
                                             onSendFriendRequest = vm::sendFriendRequest,
@@ -749,7 +750,7 @@ private fun HisabRoot(
                                             strings = state.strings,
                                             onBack = { moreSubRoute = MoreSubRoute.NONE },
                                             onRefresh = vm::refreshSocialState,
-                                            onClaimHisabId = vm::ensureHisabIdClaimed,
+                                            onClaimHisabId = vm::retryHisabIdClaim,
                                             onLookupByHisabId = vm::lookupFriendByHisabId,
                                             onClearLookup = vm::clearPeerLookup,
                                             onSendFriendRequest = vm::sendFriendRequest,
@@ -760,6 +761,8 @@ private fun HisabRoot(
                                             onUnblockUser = vm::unblockUser,
                                             onShowMessage = vm::showStatusBanner,
                                             onRequestSignIn = { moreSubRoute = MoreSubRoute.SETTINGS },
+                                            hisabIdLoading = state.hisabIdLoading,
+                                            hisabIdError = state.hisabIdError,
                                         )
                                         MoreSubRoute.THEMES -> ThemeStudioScreen(
                                             state = state,
@@ -859,126 +862,134 @@ private fun HisabRoot(
                                             onStageLiveAction = vm::stageLiveProposedAction,
                                             onBuildLiveSnapshot = vm::buildLiveAiSnapshot,
                                         )
-                                        HisabTab.HOME -> HomeDashboardScreen(
-                                            state = state,
-                                            onTogglePrivacy = { vm.setPrivacyMode(!state.prefs.privacyMode) },
-                                            onOpenSettings = {
-                                                currentTab = HisabTab.MORE
-                                                moreSubRoute = MoreSubRoute.SETTINGS
-                                            },
-                                            onQuickAdd = { type, voice, receipt ->
-                                                editingTx = null
-                                                quickTxType = type
-                                                quickVoice = voice
-                                                quickReceipt = receipt
-                                                showTxSheet = true
-                                            },
-                                            onOpenLedger = { currentTab = HisabTab.LEDGER },
-                                            onOpenBudgets = {
-                                                planInitialTab = 0
-                                                currentTab = HisabTab.MORE
-                                                moreSubRoute = MoreSubRoute.PLAN
-                                            },
-                                            onOpenDues = {
-                                                planInitialTab = 2
-                                                currentTab = HisabTab.MORE
-                                                moreSubRoute = MoreSubRoute.PLAN
-                                            },
-                                            onOpenBills = {
-                                                planInitialTab = 1
-                                                currentTab = HisabTab.MORE
-                                                moreSubRoute = MoreSubRoute.PLAN
-                                            },
-                                            onMarkBillPaid = vm::markBillPaid,
-                                            onOpenAccounts = {
-                                                currentTab = HisabTab.MORE
-                                                moreSubRoute = MoreSubRoute.ACCOUNTS
-                                            },
-                                            onRetrySync = vm::triggerCloudSync,
-                                            onToggleProWidget = vm::toggleProWidgetVisibility,
-                                            onResetProWidgets = vm::resetProWidgetVisibility,
-                                            onEditTransaction = { tx ->
-                                                editingTx = tx
-                                                quickVoice = false
-                                                quickReceipt = false
-                                                showTxSheet = true
-                                            },
-                                            onOpenGoals = {
-                                                planInitialTab = 3
-                                                currentTab = HisabTab.MORE
-                                                moreSubRoute = MoreSubRoute.PLAN
-                                            },
-                                            onOpenMore = {
-                                                currentTab = HisabTab.MORE
-                                                moreSubRoute = MoreSubRoute.NONE
-                                            },
-                                            onOpenNotificationCenter = {
-                                                currentTab = HisabTab.MORE
-                                                moreSubRoute = MoreSubRoute.NOTIFICATIONS
-                                            },
-                                            onOpenAiAgent = { startVoice ->
-                                                aiStartVoice = startVoice
-                                                moreSubRoute = MoreSubRoute.AI_AGENT
-                                            },
-                                        )
-                                        HisabTab.LEDGER -> LedgerScreen(
-                                            state = state,
-                                            onEditTransaction = { tx ->
-                                                editingTx = tx
-                                                quickVoice = false
-                                                quickReceipt = false
-                                                showTxSheet = true
-                                            },
-                                            onDeleteTransaction = vm::deleteTransaction,
-                                            onDuplicateTransaction = vm::duplicateTransaction,
-                                            onAddTransaction = {
-                                                editingTx = null
-                                                quickTxType = "EXPENSE"
-                                                quickVoice = false
-                                                quickReceipt = false
-                                                showTxSheet = true
-                                            },
-                                        )
-                                        HisabTab.INSIGHTS -> InsightsScreen(
-                                            state = state,
-                                            onExportCsv = vm::exportCsvString,
-                                            onOpenSplitter = {
-                                                currentTab = HisabTab.MORE
-                                                moreSubRoute = MoreSubRoute.SPLITTER
-                                            },
-                                            onAddTransaction = {
-                                                editingTx = null
-                                                quickTxType = "EXPENSE"
-                                                quickVoice = false
-                                                quickReceipt = false
-                                                showTxSheet = true
-                                            },
-                                        )
-                                        HisabTab.MORE -> MoreHubScreen(
-                                            state = state,
-                                            onOpenPlan = { tab ->
-                                                planInitialTab = tab
-                                                moreSubRoute = MoreSubRoute.PLAN
-                                            },
-                                            onOpenJournal = { moreSubRoute = MoreSubRoute.JOURNAL },
-                                            onOpenAccounts = { moreSubRoute = MoreSubRoute.ACCOUNTS },
-                                            onOpenRecurring = {
-                                                planInitialTab = 1
-                                                moreSubRoute = MoreSubRoute.PLAN
-                                            },
-                                            onOpenSharedSplitter = { moreSubRoute = MoreSubRoute.SPLITTER },
-                                            onOpenSettings = { moreSubRoute = MoreSubRoute.SETTINGS },
-                                            onOpenThemes = { moreSubRoute = MoreSubRoute.THEMES },
-                                            onOpenRewards = { moreSubRoute = MoreSubRoute.REWARDS },
-                                            onOpenFriends = {
-                                                moreSubRoute = MoreSubRoute.FRIENDS
-                                                vm.refreshSocialState()
-                                            },
-                                            onOpenAiAgent = { startVoice ->
-                                                aiStartVoice = startVoice
-                                                moreSubRoute = MoreSubRoute.AI_AGENT
-                                            },
-                                        )
+                                        HisabTab.HOME -> tabStateHolder.SaveableStateProvider(HisabTab.HOME) {
+                                            HomeDashboardScreen(
+                                                state = state,
+                                                onTogglePrivacy = { vm.setPrivacyMode(!state.prefs.privacyMode) },
+                                                onOpenSettings = {
+                                                    currentTab = HisabTab.MORE
+                                                    moreSubRoute = MoreSubRoute.SETTINGS
+                                                },
+                                                onQuickAdd = { type, voice, receipt ->
+                                                    editingTx = null
+                                                    quickTxType = type
+                                                    quickVoice = voice
+                                                    quickReceipt = receipt
+                                                    showTxSheet = true
+                                                },
+                                                onOpenLedger = { currentTab = HisabTab.LEDGER },
+                                                onOpenBudgets = {
+                                                    planInitialTab = 0
+                                                    currentTab = HisabTab.MORE
+                                                    moreSubRoute = MoreSubRoute.PLAN
+                                                },
+                                                onOpenDues = {
+                                                    planInitialTab = 2
+                                                    currentTab = HisabTab.MORE
+                                                    moreSubRoute = MoreSubRoute.PLAN
+                                                },
+                                                onOpenBills = {
+                                                    planInitialTab = 1
+                                                    currentTab = HisabTab.MORE
+                                                    moreSubRoute = MoreSubRoute.PLAN
+                                                },
+                                                onMarkBillPaid = vm::markBillPaid,
+                                                onOpenAccounts = {
+                                                    currentTab = HisabTab.MORE
+                                                    moreSubRoute = MoreSubRoute.ACCOUNTS
+                                                },
+                                                onRetrySync = vm::triggerCloudSync,
+                                                onToggleProWidget = vm::toggleProWidgetVisibility,
+                                                onResetProWidgets = vm::resetProWidgetVisibility,
+                                                onEditTransaction = { tx ->
+                                                    editingTx = tx
+                                                    quickVoice = false
+                                                    quickReceipt = false
+                                                    showTxSheet = true
+                                                },
+                                                onOpenGoals = {
+                                                    planInitialTab = 3
+                                                    currentTab = HisabTab.MORE
+                                                    moreSubRoute = MoreSubRoute.PLAN
+                                                },
+                                                onOpenMore = {
+                                                    currentTab = HisabTab.MORE
+                                                    moreSubRoute = MoreSubRoute.NONE
+                                                },
+                                                onOpenNotificationCenter = {
+                                                    currentTab = HisabTab.MORE
+                                                    moreSubRoute = MoreSubRoute.NOTIFICATIONS
+                                                },
+                                                onOpenAiAgent = { startVoice ->
+                                                    aiStartVoice = startVoice
+                                                    moreSubRoute = MoreSubRoute.AI_AGENT
+                                                },
+                                            )
+                                        }
+                                        HisabTab.LEDGER -> tabStateHolder.SaveableStateProvider(HisabTab.LEDGER) {
+                                            LedgerScreen(
+                                                state = state,
+                                                onEditTransaction = { tx ->
+                                                    editingTx = tx
+                                                    quickVoice = false
+                                                    quickReceipt = false
+                                                    showTxSheet = true
+                                                },
+                                                onDeleteTransaction = vm::deleteTransaction,
+                                                onDuplicateTransaction = vm::duplicateTransaction,
+                                                onAddTransaction = {
+                                                    editingTx = null
+                                                    quickTxType = "EXPENSE"
+                                                    quickVoice = false
+                                                    quickReceipt = false
+                                                    showTxSheet = true
+                                                },
+                                            )
+                                        }
+                                        HisabTab.INSIGHTS -> tabStateHolder.SaveableStateProvider(HisabTab.INSIGHTS) {
+                                            InsightsScreen(
+                                                state = state,
+                                                onExportCsv = vm::exportCsvString,
+                                                onOpenSplitter = {
+                                                    currentTab = HisabTab.MORE
+                                                    moreSubRoute = MoreSubRoute.SPLITTER
+                                                },
+                                                onAddTransaction = {
+                                                    editingTx = null
+                                                    quickTxType = "EXPENSE"
+                                                    quickVoice = false
+                                                    quickReceipt = false
+                                                    showTxSheet = true
+                                                },
+                                            )
+                                        }
+                                        HisabTab.MORE -> tabStateHolder.SaveableStateProvider(HisabTab.MORE) {
+                                            MoreHubScreen(
+                                                state = state,
+                                                onOpenPlan = { tab ->
+                                                    planInitialTab = tab
+                                                    moreSubRoute = MoreSubRoute.PLAN
+                                                },
+                                                onOpenJournal = { moreSubRoute = MoreSubRoute.JOURNAL },
+                                                onOpenAccounts = { moreSubRoute = MoreSubRoute.ACCOUNTS },
+                                                onOpenRecurring = {
+                                                    planInitialTab = 1
+                                                    moreSubRoute = MoreSubRoute.PLAN
+                                                },
+                                                onOpenSharedSplitter = { moreSubRoute = MoreSubRoute.SPLITTER },
+                                                onOpenSettings = { moreSubRoute = MoreSubRoute.SETTINGS },
+                                                onOpenThemes = { moreSubRoute = MoreSubRoute.THEMES },
+                                                onOpenRewards = { moreSubRoute = MoreSubRoute.REWARDS },
+                                                onOpenFriends = {
+                                                    moreSubRoute = MoreSubRoute.FRIENDS
+                                                    vm.refreshSocialState()
+                                                },
+                                                onOpenAiAgent = { startVoice ->
+                                                    aiStartVoice = startVoice
+                                                    moreSubRoute = MoreSubRoute.AI_AGENT
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -996,14 +1007,7 @@ private fun HisabRoot(
                         onDismiss = { showTxSheet = false },
                         onSave = { tx ->
                             vm.saveTransaction(tx)
-                            if (reduced) {
-                                showTxSheet = false
-                            } else {
-                                scope.launch {
-                                    delay(240L)
-                                    showTxSheet = false
-                                }
-                            }
+                            showTxSheet = false
                         },
                     )
                 }
@@ -1132,21 +1136,6 @@ internal fun HisabBottomBar(
                         animationSpec = HisabMotion.bouncySpringOrSnap(reduced),
                         label = "bottom_fab_rot",
                     )
-                    val fabHaloPulse = if (reduced || sheetOpen) {
-                        0f
-                    } else {
-                        val inf = rememberInfiniteTransition(label = "fab_halo_inf")
-                        val p by inf.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 1f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-                                repeatMode = RepeatMode.Reverse,
-                            ),
-                            label = "fab_halo_pulse",
-                        )
-                        p
-                    }
                     Box(
                         modifier = Modifier
                             .size(62.dp)
@@ -1155,11 +1144,11 @@ internal fun HisabBottomBar(
                                     drawCircle(
                                         brush = Brush.radialGradient(
                                             colors = listOf(
-                                                extra.brandPrimary.copy(alpha = 0.22f + 0.14f * fabHaloPulse),
+                                                extra.brandPrimary.copy(alpha = 0.24f),
                                                 Color.Transparent,
                                             ),
                                         ),
-                                        radius = size.minDimension * (0.44f + 0.08f * fabHaloPulse),
+                                        radius = size.minDimension * 0.48f,
                                         center = Offset(size.width / 2f, size.height / 2f),
                                     )
                                 }

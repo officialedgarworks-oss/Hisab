@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +55,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -127,11 +129,19 @@ fun FriendsScreen(
     onShowMessage: (String) -> Unit = {},
     onRequestSignIn: () -> Unit = {},
     initialTab: Int = 0,
+    hisabIdLoading: Boolean = false,
+    hisabIdError: String? = null,
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val extra = LocalHisabExtraColors.current
     val fs = remember(strings.language) { friendsAndTransitionStringsFor(strings.language) }
+
+    LaunchedEffect(isSignedIn, myUid) {
+        if (isSignedIn && socialState.myHisabId.isBlank() && !hisabIdLoading && hisabIdError == null) {
+            onClaimHisabId()
+        }
+    }
 
     var activeTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var searchIdInput by remember { mutableStateOf("") }
@@ -255,11 +265,14 @@ fun FriendsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // My Public Hisab ID Card
-            item {
+            item(key = "friends_my_hisab_id") {
                 MyHisabIdCard(
                     myHisabId = socialState.myHisabId,
+                    isLoading = hisabIdLoading,
+                    errorText = hisabIdError,
                     fs = fs,
-                    onGenerate = onClaimHisabId,
+                    retryLabel = strings.retry,
+                    onRetry = onClaimHisabId,
                     onCopy = { id ->
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         clipboard?.setPrimaryClip(ClipData.newPlainText("Hisab ID", id))
@@ -554,8 +567,11 @@ fun FriendsScreen(
 @Composable
 private fun MyHisabIdCard(
     myHisabId: String,
+    isLoading: Boolean,
+    errorText: String?,
     fs: FriendsAndTransitionStrings,
-    onGenerate: () -> Unit,
+    retryLabel: String,
+    onRetry: () -> Unit,
     onCopy: (String) -> Unit,
     onShare: (String) -> Unit,
 ) {
@@ -633,12 +649,47 @@ private fun MyHisabIdCard(
                         HisabText(fs.shareIdAction, style = MaterialTheme.typography.labelMedium, color = Color.White)
                     }
                 }
+            } else if (isLoading) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("friends_hisab_id_loading"),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White,
+                    )
+                    HisabText(
+                        text = fs.loadingLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                }
             } else {
-                HisabPrimaryButton(
-                    text = fs.generateIdAction,
-                    onClick = onGenerate,
-                    modifier = Modifier.fillMaxWidth().testTag("generate_hisab_id_button"),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HisabText(
+                        text = errorText ?: fs.networkRetryHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = onRetry,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("retry_hisab_id_button"),
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        HisabText(retryLabel, style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    }
+                }
             }
         }
     }

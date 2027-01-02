@@ -1,6 +1,9 @@
 package com.zafa.hisab.data.remote
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.MutableContextWrapper
 import android.util.Base64
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
@@ -8,9 +11,11 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialCustomException
+import androidx.credentials.exceptions.GetCredentialInterruptedException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
@@ -106,11 +111,53 @@ object HisabAuthManager {
         SupabaseClient.init(context)
     }
 
+    data class GoogleSignInConfigStatus(
+        val hasValidSupabaseUrl: Boolean,
+        val hasValidSupabaseAnonKey: Boolean,
+        val hasValidGoogleWebClientId: Boolean,
+    ) {
+        val isReady: Boolean
+            get() = hasValidSupabaseUrl && hasValidSupabaseAnonKey && hasValidGoogleWebClientId
+    }
+
+    fun inspectConfiguration(
+        supabaseUrl: String = SupabaseClient.baseUrl,
+        supabaseAnonKey: String = SupabaseClient.anonKey,
+        googleWebClientId: String = SupabaseClient.googleWebClientId,
+    ): GoogleSignInConfigStatus = GoogleSignInConfigStatus(
+        hasValidSupabaseUrl = SupabaseClient.isValidSupabaseUrl(supabaseUrl),
+        hasValidSupabaseAnonKey = SupabaseClient.isValidSupabaseAnonKey(supabaseAnonKey),
+        hasValidGoogleWebClientId = isValidGoogleWebClientId(googleWebClientId),
+    )
+
     fun isValidGoogleWebClientId(clientId: String): Boolean {
-        val trimmed = clientId.trim()
-        return trimmed.endsWith(".apps.googleusercontent.com") &&
-            trimmed.length > ".apps.googleusercontent.com".length &&
-            !trimmed.contains("YOUR_", ignoreCase = true)
+        val trimmed = clientId.trim().removeSurrounding("\"").removeSurrounding("'")
+        if (trimmed.isBlank()) return false
+        if (!trimmed.endsWith(".apps.googleusercontent.com")) return false
+        val prefix = trimmed.removeSuffix(".apps.googleusercontent.com")
+        if (prefix.isBlank() || !prefix.contains('-')) return false
+        if (trimmed.any { it.isWhitespace() }) return false
+        if (trimmed.startsWith("GOCSPX-", ignoreCase = true)) return false
+        if (trimmed.contains("YOUR_", ignoreCase = true)) return false
+        return true
+    }
+
+    internal fun buildGoogleButtonCredentialRequest(
+        webClientId: String,
+        hashedNonce: String,
+    ): GetCredentialRequest {
+        val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(serverClientId = webClientId)
+            .setNonce(hashedNonce)
+            .build()
+        return GetCredentialRequest.Builder()
+            .addCredentialOption(signInWithGoogleOption)
+            .build()
+    }
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext?.findActivity()
+        else -> null
     }
 
     fun lastCredentialPhotoUrlFor(uid: String?): String? {
@@ -143,6 +190,19 @@ object HisabAuthManager {
             "reauth failed" in lower
     }
 
+    private fun sanitizeDiagnosticDetail(raw: String): String = raw
+        .replace('\n', ' ')
+        .replace('\r', ' ')
+        .replace('\t', ' ')
+        .trim()
+        .take(140)
+
+    private fun formatConfigMismatchMessage(rawDetail: String): String {
+        val cleanDetail = sanitizeDiagnosticDetail(rawDetail)
+        val detailSuffix = if (cleanDetail.isNotBlank()) " ($cleanDetail)" else ""
+        return "Google Sign-In configuration mismatch$detailSuffix. Verify your Android OAuth client package name (com.zafa.hisab), this APK's SHA-1 fingerprint, and that GOOGLE_WEB_CLIENT_ID is your Web OAuth Client ID."
+    }
+
     fun classifySignInError(error: Throwable): String {
         val msg = error.message.orEmpty()
         val lower = msg.lowercase()
@@ -155,15 +215,31 @@ object HisabAuthManager {
                 "Your session expired. Please sign in again."
             error is GetCredentialCancellationException -> {
                 if (isPlayServicesConfigCancellation(msg)) {
-                    "Google Sign-In configuration mismatch. Verify your Android OAuth client package name (com.zafa.hisab) and this APK's SHA-1 fingerprint."
+                    formatConfigMismatchMessage(msg)
                 } else {
                     "Google Sign-In was cancelled."
                 }
             }
             error is NoCredentialException ->
                 "No Google account is available on this device. Add a Google account in device Settings and try again."
+            error is GetCredentialInterruptedException ->
+                "Google Sign-In was interrupted. Please try again."
+            error is GetCredentialUnsupportedException ->
+                "Google Sign-In via Credential Manager is unavailable on this device. Update Google Play Services and try again."
             error is GetCredentialProviderConfigurationException ->
                 "Google Sign-In provider is unavailable or misconfigured on this device. Check Google Play Services and Android OAuth client setup."
+            error is GetCredentialCustomException -> {
+                if (isPlayServicesConfigCancellation(msg)) {
+                    formatConfigMismatchMessage(msg)
+                } else {
+                    val detail = sanitizeDiagnosticDetail(msg)
+                    if (detail.isNotBlank()) {
+                        "Google Sign-In failed (${error.type}): $detail"
+                    } else {
+                        "Google Sign-In failed (${error.type}). Please try again."
+                    }
+                }
+            }
             error is GoogleIdTokenParsingException ->
                 "Could not read the Google ID token. Please try again."
             error is AuthRestException -> {
@@ -199,14 +275,15 @@ object HisabAuthManager {
             error is HttpRequestException || (error is IOException && error !is SupabaseException) ->
                 "Network error while signing in. Check your internet connection and try again."
             isPlayServicesConfigCancellation(msg) ->
-                "Google Sign-In configuration mismatch. Verify your Android OAuth client package name (com.zafa.hisab) and this APK's SHA-1 fingerprint."
+                formatConfigMismatchMessage(msg)
             msg.isNotBlank() -> msg
             else -> "Sign-in failed. Please try again."
         }
     }
 
     /**
-     * Native Google Sign-In using Google Credential Manager -> Google ID Token -> Supabase Auth SDK
+     * Native Google Sign-In using Google's official explicit button flow
+     * (`GetSignInWithGoogleOption` via Credential Manager) -> Google ID Token -> Supabase Auth SDK
      * `signInWith(IDToken)`.
      *
      * Uses ONLY the Google OAuth Web Application Client ID ([SupabaseClient.googleWebClientId]) as
@@ -222,13 +299,14 @@ object HisabAuthManager {
         }
         try {
             SupabaseClient.init(context)
-            if (!SupabaseClient.isConfigured) {
+            val config = inspectConfiguration()
+            if (!config.hasValidSupabaseUrl || !config.hasValidSupabaseAnonKey) {
                 return GoogleSignInOutcome.Failure(
                     classifySignInError(SupabaseException(0, "", "SUPABASE_NOT_CONFIGURED")),
                 )
             }
             val webClientId = SupabaseClient.googleWebClientId
-            if (!isValidGoogleWebClientId(webClientId)) {
+            if (!config.hasValidGoogleWebClientId) {
                 return GoogleSignInOutcome.Failure(
                     classifySignInError(SupabaseException(0, "", "GOOGLE_WEB_CLIENT_ID_MISSING")),
                 )
@@ -236,28 +314,17 @@ object HisabAuthManager {
 
             val rawNonce = GoogleSignInNonce.generateRawNonce()
             val hashedNonce = GoogleSignInNonce.hashSha256Hex(rawNonce)
-
-            val credentialResponse = try {
-                val googleIdOption = GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setAutoSelectEnabled(false)
-                    .setServerClientId(webClientId)
-                    .setNonce(hashedNonce)
-                    .build()
-                val request = GetCredentialRequest.Builder()
-                    .addCredentialOption(googleIdOption)
-                    .build()
-                credentialManager.getCredential(request = request, context = context)
-            } catch (_: NoCredentialException) {
-                // Fall back to explicit Sign-In with Google dialog (supports devices needing full picker).
-                val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(webClientId)
-                    .setNonce(hashedNonce)
-                    .build()
-                val fallbackRequest = GetCredentialRequest.Builder()
-                    .addCredentialOption(signInWithGoogleOption)
-                    .build()
-                credentialManager.getCredential(request = fallbackRequest, context = context)
-            }
+            val request = buildGoogleButtonCredentialRequest(
+                webClientId = webClientId,
+                hashedNonce = hashedNonce,
+            )
+            // Use MutableContextWrapper over the foreground Activity to prevent Activity leaks
+            // across configuration changes, per Android Credential Manager guidance.
+            val uiContext = MutableContextWrapper(context.findActivity() ?: context)
+            val credentialResponse = credentialManager.getCredential(
+                request = request,
+                context = uiContext,
+            )
 
             val credential = credentialResponse.credential
             if (credential !is CustomCredential ||

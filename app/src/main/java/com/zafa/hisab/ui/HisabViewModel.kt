@@ -161,6 +161,8 @@ data class HisabUiState(
     val adError: String? = null,
     val isTestAdMode: Boolean = true,
     val socialState: SocialUiSnapshot = SocialUiSnapshot(),
+    val hisabIdLoading: Boolean = false,
+    val hisabIdError: String? = null,
     val lookedUpPeer: PublicProfileDoc? = null,
     val lookupNotFound: Boolean = false,
     val activeSharedView: SharedScopeSnapshot? = null,
@@ -283,6 +285,8 @@ private data class MetaState(
     val budgetAiState: BudgetAiUiState = BudgetAiUiState.Idle,
     val aiAgentState: AiAgentSessionState = AiAgentSessionState(),
     val socialState: SocialUiSnapshot = SocialUiSnapshot(),
+    val hisabIdLoading: Boolean = false,
+    val hisabIdError: String? = null,
     val lookedUpPeer: PublicProfileDoc? = null,
     val lookupNotFound: Boolean = false,
     val activeSharedView: SharedScopeSnapshot? = null,
@@ -461,6 +465,8 @@ class HisabViewModel(
             adError = meta.adError,
             isTestAdMode = rewardedAdController?.isTestMode ?: true,
             socialState = meta.socialState,
+            hisabIdLoading = meta.hisabIdLoading,
+            hisabIdError = meta.hisabIdError,
             lookedUpPeer = meta.lookedUpPeer,
             lookupNotFound = meta.lookupNotFound,
             activeSharedView = meta.activeSharedView,
@@ -771,6 +777,8 @@ class HisabViewModel(
     }
 
     private val authSyncTracker = AuthSyncTracker()
+    private var hisabIdClaimJob: Job? = null
+    private var lastSignedInUid: String? = HisabAuthManager.currentUser?.uid
 
     // Auth Actions
     fun onAuthStateChanged(
@@ -778,10 +786,24 @@ class HisabViewModel(
         freshGooglePhotoUrl: String? = user?.uid?.let { HisabAuthManager.lastCredentialPhotoUrlFor(it) }
             ?: HisabAuthManager.lastCredentialPhotoUrl,
     ) {
-        metaState.value = metaState.value.copy(user = user)
+        val previousUid = lastSignedInUid
+        lastSignedInUid = user?.uid
+        val switchedAccount = previousUid != null && user != null && previousUid != user.uid
+        metaState.value = metaState.value.copy(
+            user = user,
+            socialState = if (user == null || switchedAccount) SocialUiSnapshot() else metaState.value.socialState,
+            hisabIdLoading = if (user == null || switchedAccount) false else metaState.value.hisabIdLoading,
+            hisabIdError = if (user == null || switchedAccount) null else metaState.value.hisabIdError,
+        )
         if (user != null) {
+            if (switchedAccount) {
+                hisabIdClaimJob?.cancel()
+            }
             val isNewSession = authSyncTracker.markSyncedIfNew(user.uid)
             viewModelScope.launch {
+                if (switchedAccount) {
+                    prefsRepo.setHisabId("")
+                }
                 val persisted = prefsRepo.preferences.first()
                 val retainCached = ProfilePictureHelper.shouldRetainCachedPhoto(
                     cachedUid = persisted.googlePhotoUid,
@@ -801,23 +823,27 @@ class HisabViewModel(
                     // Do not retain a previous account's avatar if the new account has no photo.
                     prefsRepo.setGooglePhoto("", "")
                 }
-                if (isNewSession) {
+                if (isNewSession || switchedAccount) {
                     prefsRepo.setGuestMode(false)
-                    ensureHisabIdClaimed()
+                    ensureHisabIdClaimed(force = switchedAccount)
                     refreshSocialState()
                     syncIncomingFriendReminders()
                 }
             }
         } else {
             authSyncTracker.clear()
+            hisabIdClaimJob?.cancel()
             metaState.value = metaState.value.copy(
                 socialState = SocialUiSnapshot(),
+                hisabIdLoading = false,
+                hisabIdError = null,
                 lookedUpPeer = null,
                 lookupNotFound = false,
                 activeSharedView = null,
             )
             viewModelScope.launch {
                 prefsRepo.setGooglePhoto("", "")
+                prefsRepo.setHisabId("")
             }
         }
     }
@@ -841,13 +867,20 @@ class HisabViewModel(
         viewModelScope.launch {
             prefsRepo.setDisplayName(clean)
             if (metaState.value.user != null) {
-                val p = uiState.value.prefs
+                val p = prefsRepo.preferences.first()
                 socialRepo?.ensureHisabIdAndProfile(
                     displayName = clean,
                     photoDataUri = p.customAvatarDataUri,
                     monitoringEnabled = p.monitoringEnabled,
                     localCachedId = p.hisabId,
-                )
+                )?.onSuccess { claimed ->
+                    if (claimed != p.hisabId) prefsRepo.setHisabId(claimed)
+                    metaState.value = metaState.value.copy(
+                        hisabIdLoading = false,
+                        hisabIdError = null,
+                        socialState = metaState.value.socialState.copy(myHisabId = claimed),
+                    )
+                }
             }
         }
     }
@@ -876,12 +909,20 @@ class HisabViewModel(
                     prefsRepo.setCustomAvatarDataUri(persistedAvatarValue)
                     if (metaState.value.user != null) {
                         val st = uiState.value
+                        val p = prefsRepo.preferences.first()
                         socialRepo?.ensureHisabIdAndProfile(
                             displayName = st.effectiveDisplayName,
                             photoDataUri = persistedAvatarValue,
-                            monitoringEnabled = st.prefs.monitoringEnabled,
-                            localCachedId = st.prefs.hisabId,
-                        )
+                            monitoringEnabled = p.monitoringEnabled,
+                            localCachedId = p.hisabId,
+                        )?.onSuccess { claimed ->
+                            if (claimed != p.hisabId) prefsRepo.setHisabId(claimed)
+                            metaState.value = metaState.value.copy(
+                                hisabIdLoading = false,
+                                hisabIdError = null,
+                                socialState = metaState.value.socialState.copy(myHisabId = claimed),
+                            )
+                        }
                     }
                     metaState.value = metaState.value.copy(statusBanner = s.avatarUpdatedMsg)
                 }
@@ -905,32 +946,76 @@ class HisabViewModel(
             prefsRepo.setCustomAvatarDataUri("")
             if (metaState.value.user != null) {
                 val st = uiState.value
+                val p = prefsRepo.preferences.first()
                 socialRepo?.ensureHisabIdAndProfile(
                     displayName = st.effectiveDisplayName,
                     photoDataUri = "",
-                    monitoringEnabled = st.prefs.monitoringEnabled,
-                    localCachedId = st.prefs.hisabId,
-                )
+                    monitoringEnabled = p.monitoringEnabled,
+                    localCachedId = p.hisabId,
+                )?.onSuccess { claimed ->
+                    if (claimed != p.hisabId) prefsRepo.setHisabId(claimed)
+                    metaState.value = metaState.value.copy(
+                        hisabIdLoading = false,
+                        hisabIdError = null,
+                        socialState = metaState.value.socialState.copy(myHisabId = claimed),
+                    )
+                }
             }
             metaState.value = metaState.value.copy(statusBanner = s.avatarRemovedMsg)
         }
     }
 
     fun ensureHisabIdClaimed() {
+        ensureHisabIdClaimed(force = false)
+    }
+
+    fun retryHisabIdClaim() {
+        ensureHisabIdClaimed(force = true)
+    }
+
+    fun ensureHisabIdClaimed(force: Boolean) {
         val repo = socialRepo ?: return
-        if (metaState.value.user == null) return
-        viewModelScope.launch {
+        val activeUser = metaState.value.user ?: return
+        val currentJob = hisabIdClaimJob
+        if (!force && currentJob?.isActive == true) return
+        if (!force && metaState.value.socialState.myHisabId.isNotBlank()) return
+        if (force) currentJob?.cancel()
+
+        hisabIdClaimJob = viewModelScope.launch {
+            val persisted = prefsRepo.preferences.first()
             val st = uiState.value
+            val cachedId = persisted.hisabId
+            val shouldShowLoading = cachedId.isBlank() || force
+            metaState.value = metaState.value.copy(
+                hisabIdLoading = shouldShowLoading,
+                hisabIdError = null,
+            )
             repo.ensureHisabIdAndProfile(
                 displayName = st.effectiveDisplayName,
-                photoDataUri = st.prefs.customAvatarDataUri,
-                monitoringEnabled = st.prefs.monitoringEnabled,
-                localCachedId = st.prefs.hisabId,
+                photoDataUri = persisted.customAvatarDataUri,
+                monitoringEnabled = persisted.monitoringEnabled,
+                localCachedId = cachedId,
             ).onSuccess { claimed ->
-                prefsRepo.setHisabId(claimed)
-                metaState.value = metaState.value.copy(
-                    socialState = metaState.value.socialState.copy(myHisabId = claimed),
-                )
+                if (metaState.value.user?.uid == activeUser.uid) {
+                    if (claimed != persisted.hisabId) {
+                        prefsRepo.setHisabId(claimed)
+                    }
+                    metaState.value = metaState.value.copy(
+                        hisabIdLoading = false,
+                        hisabIdError = null,
+                        socialState = metaState.value.socialState.copy(myHisabId = claimed),
+                    )
+                }
+            }.onFailure { err ->
+                if (metaState.value.user?.uid == activeUser.uid) {
+                    val existing = metaState.value.socialState.myHisabId.ifBlank { persisted.hisabId }
+                    val friendlyError = err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: st.strings.hisabIdLoadErrorMsg
+                    metaState.value = metaState.value.copy(
+                        hisabIdLoading = false,
+                        hisabIdError = if (existing.isBlank()) friendlyError else null,
+                    )
+                }
             }
         }
     }
@@ -950,7 +1035,10 @@ class HisabViewModel(
                         prefsRepo.setHisabId(snap.myHisabId)
                     }
                     seenOutgoingRequestUids = snap.outgoingFriendRequests.map { it.toUid }.toSet()
-                    metaState.value = metaState.value.copy(socialState = snap)
+                    metaState.value = metaState.value.copy(
+                        socialState = snap,
+                        hisabIdError = if (snap.myHisabId.isNotBlank()) null else metaState.value.hisabIdError,
+                    )
                     syncFriendNotifications(myUid = myUid, snap = snap, prevOutgoingUids = prevOutgoing)
                 }
                 .onFailure {
@@ -1174,7 +1262,14 @@ class HisabViewModel(
                         photoDataUri = st.prefs.customAvatarDataUri,
                         monitoringEnabled = true,
                         localCachedId = st.prefs.hisabId,
-                    )
+                    ).onSuccess { claimed ->
+                        if (claimed != st.prefs.hisabId) prefsRepo.setHisabId(claimed)
+                        metaState.value = metaState.value.copy(
+                            hisabIdLoading = false,
+                            hisabIdError = null,
+                            socialState = metaState.value.socialState.copy(myHisabId = claimed),
+                        )
+                    }
                     val curBudgetSummary = if (st.budgets.isEmpty()) {
                         "No active budgets shared"
                     } else {
@@ -2707,8 +2802,8 @@ class HisabViewModel(
         }
     }
 
-    suspend fun exportCsvString(): String = repository.buildCsvStatement()
-    suspend fun exportJsonBackup(): String = repository.buildJsonBackup()
+    suspend fun exportCsvString(): String = withContext(Dispatchers.IO) { repository.buildCsvStatement() }
+    suspend fun exportJsonBackup(): String = withContext(Dispatchers.IO) { repository.buildJsonBackup() }
 
     companion object {
         fun provideFactory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {

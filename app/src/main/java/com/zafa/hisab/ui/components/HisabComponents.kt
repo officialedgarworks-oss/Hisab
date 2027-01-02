@@ -179,44 +179,22 @@ fun rememberPressScale(
 }
 
 /**
- * Sequentially reveals cards and dashboard sections with crisp vertical glide + fade,
- * instantly snapping to final state when Reduced Motion is active.
+ * Lightweight section container preserving staggered-reveal API without artificial compose delays.
  */
 @Composable
 fun HisabStaggeredReveal(
-    index: Int,
+    @Suppress("UNUSED_PARAMETER") index: Int,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val reduced = LocalReducedMotion.current
-    val progress = remember { Animatable(if (reduced) 1f else 0f) }
-    LaunchedEffect(reduced) {
-        if (reduced) {
-            progress.snapTo(1f)
-        } else if (progress.value < 1f) {
-            val staggerDelay = HisabMotion.staggerDelayMs(index, reduced = false)
-            if (staggerDelay > 0) delay(staggerDelay.toLong())
-            progress.animateTo(1f, HisabMotion.enterTween(HisabMotion.ENTRANCE_MS, reduced = false))
-        }
-    }
-    val densityOffsetPx = with(androidx.compose.ui.platform.LocalDensity.current) { 22.dp.toPx() }
-    Box(
-        modifier = modifier.graphicsLayer {
-            val p = progress.value
-            alpha = p
-            translationY = (1f - p) * densityOffsetPx
-            val s = 0.965f + (0.035f * p)
-            scaleX = s
-            scaleY = s
-        },
-    ) {
+    Box(modifier = modifier) {
         content()
     }
 }
 
 /**
  * Selective Glassmorphic Hero Panel — reserved exclusively for primary balance & signature headers.
- * Renders a layered cobalt-to-OLED-navy surface with softly drifting radial sheen and 1dp luminous border.
+ * Renders a layered cobalt-to-OLED-navy surface with soft radial sheen and 1dp luminous border.
  */
 @Composable
 fun HisabHeroGlassCard(
@@ -227,7 +205,6 @@ fun HisabHeroGlassCard(
 ) {
     val extra = LocalHisabExtraColors.current
     val mode = LocalHisabModeDesignSystem.current
-    val reduced = LocalReducedMotion.current
     val shape = RoundedCornerShape(mode.heroRadius)
     val heroBrush = remember(extra.heroStart, extra.heroMid, extra.heroEnd) {
         Brush.linearGradient(
@@ -236,26 +213,6 @@ fun HisabHeroGlassCard(
     }
     val glowPrimary = mode.primaryAccent.copy(alpha = if (mode.showBubblyCornerOrbs) 0.34f else 0.24f)
     val glowAccent = mode.secondaryAccent.copy(alpha = if (mode.showBubblyCornerOrbs) 0.24f else 0.16f)
-    val heroInf = if (reduced) null else rememberInfiniteTransition(label = "hero_ambient_glow")
-    // Read animated values only inside drawBehind to avoid recomposing card content every frame.
-    val glowPhaseState = heroInf?.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = (5200 * mode.motionDurationMultiplier).toInt(), easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "hero_glow_phase",
-    )
-    val sheenProgressState = heroInf?.animateFloat(
-        initialValue = -0.6f,
-        targetValue = 1.9f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = (6200 * mode.motionDurationMultiplier).toInt(), easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "hero_glass_sheen",
-    )
     val (interaction, scale) = rememberPressScale(
         enabled = onClick != null,
         targetScale = mode.pressScaleCard,
@@ -269,7 +226,6 @@ fun HisabHeroGlassCard(
             .background(heroBrush)
             .drawBehind {
                 if (mode.showSubtleGridOverlay) {
-                    // Crisp executive fintech dot/grid motif for Professional mode
                     val step = 24.dp.toPx()
                     val gridColor = Color.White.copy(alpha = 0.045f)
                     var x = step
@@ -282,7 +238,6 @@ fun HisabHeroGlassCard(
                         drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 0.75.dp.toPx())
                         y += step
                     }
-                    // Top accent hairline rule
                     drawRect(
                         brush = Brush.horizontalGradient(
                             colors = listOf(mode.primaryAccent.copy(alpha = 0.85f), mode.secondaryAccent.copy(alpha = 0.70f), Color.Transparent),
@@ -291,16 +246,8 @@ fun HisabHeroGlassCard(
                         size = androidx.compose.ui.geometry.Size(size.width, 2.5.dp.toPx()),
                     )
                 }
-                val glowPhase = glowPhaseState?.value ?: 0.5f
-                val sheenProgress = sheenProgressState?.value ?: -1f
-                val primaryCenter = Offset(
-                    x = size.width * (0.82f + 0.08f * glowPhase),
-                    y = size.height * (0.10f + 0.10f * glowPhase),
-                )
-                val accentCenter = Offset(
-                    x = size.width * (0.18f - 0.08f * glowPhase),
-                    y = size.height * (0.94f - 0.08f * glowPhase),
-                )
+                val primaryCenter = Offset(x = size.width * 0.86f, y = size.height * 0.15f)
+                val accentCenter = Offset(x = size.width * 0.14f, y = size.height * 0.90f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(glowPrimary, Color.Transparent),
@@ -320,31 +267,15 @@ fun HisabHeroGlassCard(
                     center = accentCenter,
                 )
                 if (mode.showBubblyCornerOrbs) {
-                    // Playful airy floating bubble rings for Student mode
                     drawCircle(
                         color = Color.White.copy(alpha = 0.06f),
                         radius = 42.dp.toPx(),
-                        center = Offset(size.width * 0.92f, size.height * (0.18f + 0.04f * glowPhase)),
+                        center = Offset(size.width * 0.92f, size.height * 0.20f),
                     )
                     drawCircle(
                         color = mode.secondaryAccent.copy(alpha = 0.12f),
                         radius = 22.dp.toPx(),
-                        center = Offset(size.width * 0.78f, size.height * (0.88f - 0.05f * glowPhase)),
-                    )
-                }
-                if (!reduced && sheenProgress in -0.25f..1.35f) {
-                    val centerX = size.width * sheenProgress
-                    val band = size.width * 0.28f
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.White.copy(alpha = if (mode.showSubtleGridOverlay) 0.045f else 0.085f),
-                                Color.Transparent,
-                            ),
-                            start = Offset(centerX - band, 0f),
-                            end = Offset(centerX + band, size.height),
-                        ),
+                        center = Offset(size.width * 0.78f, size.height * 0.85f),
                     )
                 }
             }
@@ -819,7 +750,7 @@ fun HisabMetricBadge(
     }
 
     Surface(
-        modifier = modifier.animateContentSize(HisabMotion.intSizeTween(LocalReducedMotion.current)),
+        modifier = modifier,
         shape = RoundedCornerShape(10.dp),
         color = bg,
         border = BorderStroke(1.dp, ink.copy(alpha = 0.25f)),
@@ -871,25 +802,28 @@ fun MoneyText(
     style: TextStyle = MaterialTheme.typography.titleLarge,
     fontWeight: FontWeight = FontWeight.SemiBold,
 ) {
-    val reduced = LocalReducedMotion.current
-    AnimatedContent(
-        targetState = text,
-        transitionSpec = { HisabMotion.numberTickTransition(reduced) },
-        label = "money_transition",
-    ) { value ->
-        val annotated = remember(value) { hisabMixedScriptString(value) }
-        Text(
-            text = annotated,
-            modifier = modifier,
-            color = color,
-            style = style.copy(
-                fontWeight = fontWeight,
-                fontFeatureSettings = "tnum",
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+    val fontPair = LocalHisabFontPair.current
+    val ambientFamily = style.fontFamily
+    val annotated = remember(text, fontPair, ambientFamily) {
+        hisabMixedScriptString(
+            text = text,
+            banglaFamily = fontPair.banglaFamily,
+            latinFamily = fontPair.latinFamily,
+            fallbackFamily = fontPair.fallbackFamily,
+            ambientFamily = ambientFamily,
         )
     }
+    Text(
+        text = annotated,
+        modifier = modifier,
+        color = color,
+        style = style.copy(
+            fontWeight = fontWeight,
+            fontFeatureSettings = "tnum",
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /**

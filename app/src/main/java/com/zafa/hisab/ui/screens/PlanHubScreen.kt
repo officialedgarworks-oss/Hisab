@@ -239,8 +239,10 @@ fun PlanHubScreen(
         ) { activeTab ->
             when (activeTab) {
                 0 -> {
-                    val totalLimit = state.budgets.sumOf { it.limitMinor }
-                    val totalSpent = state.budgets.sumOf { state.budgetSpentMap[it.id] ?: 0L }
+                    val totalLimit = remember(state.budgets) { state.budgets.sumOf { it.limitMinor } }
+                    val totalSpent = remember(state.budgets, state.budgetSpentMap) {
+                        state.budgets.sumOf { state.budgetSpentMap[it.id] ?: 0L }
+                    }
                     val daysLeftText = if (bnDigits) {
                         MoneyMath.toBanglaDigits("${state.safeToSpend.daysRemaining}")
                     } else {
@@ -255,7 +257,7 @@ fun PlanHubScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        item {
+                        item(key = "plan_budgets_banner") {
                             val budgetTopic = remember(state.budgets, state.transactions, state.clockNowMillis, activeTz) {
                                 CompanionEngine.topicForBudgets(state.budgets, state.transactions, state.clockNowMillis, activeTz)
                             }
@@ -268,9 +270,9 @@ fun PlanHubScreen(
                                 profile = state.prefs.experienceProfile,
                             )
                         }
-                        item {
+                        item(key = "plan_budgets_summary") {
                             HisabStaggeredReveal(index = 0) {
-                                PremiumCard(contentPadding = 18.dp, modifier = Modifier.velocityTilt(maxDegrees = 3.5f)) {
+                                PremiumCard(contentPadding = 18.dp) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -366,7 +368,7 @@ fun PlanHubScreen(
                             }
                         }
 
-                        item {
+                        item(key = "plan_budgets_add") {
                             HisabPrimaryButton(
                                 text = s.addBudget,
                                 icon = Icons.Outlined.Add,
@@ -379,7 +381,7 @@ fun PlanHubScreen(
                         }
 
                         if (state.budgets.isEmpty()) {
-                            item {
+                            item(key = "plan_budgets_empty") {
                                 HisabCard {
                                     BrandedEmptyState(
                                         title = s.noBudgetsTitle,
@@ -594,7 +596,7 @@ fun PlanHubScreen(
                         }
 
                         // Smart Budget Analysis (Supabase Edge Function AI)
-                        item {
+                        item(key = "plan_budgets_ai") {
                             SmartBudgetAnalysisCard(
                                 state = state,
                                 onAnalyzeBudgets = onAnalyzeBudgets,
@@ -613,7 +615,7 @@ fun PlanHubScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        item {
+                        item(key = "plan_bills_banner") {
                             val billTopic = remember(state.bills, state.clockNowMillis) {
                                 CompanionEngine.topicForBills(state.bills, state.clockNowMillis)
                             }
@@ -626,9 +628,9 @@ fun PlanHubScreen(
                                 profile = state.prefs.experienceProfile,
                             )
                         }
-                        item {
+                        item(key = "plan_bills_summary") {
                             HisabStaggeredReveal(index = 0) {
-                            HisabCard(modifier = Modifier.velocityTilt(maxDegrees = 3.5f)) {
+                            HisabCard {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Column {
                                         HisabText(s.monthlyCost, style = MaterialTheme.typography.labelSmall, color = extra.textSecondary)
@@ -652,7 +654,7 @@ fun PlanHubScreen(
                             }
                             }
                         }
-                        item {
+                        item(key = "plan_bills_add") {
                             HisabPrimaryButton(
                                 text = s.addBill,
                                 icon = Icons.Outlined.Add,
@@ -661,7 +663,7 @@ fun PlanHubScreen(
                             )
                         }
                         if (state.bills.isEmpty()) {
-                            item {
+                            item(key = "plan_bills_empty") {
                                 HisabCard {
                                     BrandedEmptyState(
                                         title = s.noBillsTitle,
@@ -796,9 +798,15 @@ fun PlanHubScreen(
                 }
 
                 2 -> {
-                    val lentTotal = state.debts.filter { !it.settled && it.direction == "LENT" }.sumOf { it.remainingMinor }
-                    val borrowedTotal = state.debts.filter { !it.settled && it.direction == "BORROWED" }.sumOf { it.remainingMinor }
-                    val cards = state.accounts.filter { it.accountType == "CREDIT_CARD" && !it.archived }
+                    val lentTotal = remember(state.debts) {
+                        state.debts.filter { !it.settled && it.direction == "LENT" }.sumOf { it.remainingMinor }
+                    }
+                    val borrowedTotal = remember(state.debts) {
+                        state.debts.filter { !it.settled && it.direction == "BORROWED" }.sumOf { it.remainingMinor }
+                    }
+                    val cards = remember(state.accounts) {
+                        state.accounts.filter { it.accountType == "CREDIT_CARD" && !it.archived }
+                    }
 
                     LazyColumn(
                         contentPadding = PaddingValues(
@@ -809,7 +817,7 @@ fun PlanHubScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        item {
+                        item(key = "plan_debts_banner") {
                             val debtTopic = remember(state.debts) {
                                 CompanionEngine.topicForDebts(state.debts)
                             }
@@ -822,7 +830,7 @@ fun PlanHubScreen(
                                 profile = state.prefs.experienceProfile,
                             )
                         }
-                        item {
+                        item(key = "plan_debts_summary") {
                             HisabStaggeredReveal(index = 0) {
                                 val debtDueItems = remember(state.bills, state.debts, state.accounts, state.accountBalances) {
                                     HisabDueCalculator.buildDueItems(state.bills, state.debts, state.accounts, state.accountBalances)
@@ -832,7 +840,7 @@ fun PlanHubScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         HisabCard(
-                                            modifier = Modifier.weight(1f).velocityTilt(maxDegrees = 3.5f),
+                                            modifier = Modifier.weight(1f),
                                             containerColor = extra.incomeSoft,
                                             borderColor = extra.income.copy(alpha = 0.25f),
                                         ) {
@@ -846,7 +854,7 @@ fun PlanHubScreen(
                                             )
                                         }
                                         HisabCard(
-                                            modifier = Modifier.weight(1f).velocityTilt(maxDegrees = 3.5f),
+                                            modifier = Modifier.weight(1f),
                                             containerColor = extra.expenseSoft,
                                             borderColor = extra.expense.copy(alpha = 0.25f),
                                         ) {
@@ -901,7 +909,7 @@ fun PlanHubScreen(
                         }
 
                         if (cards.isNotEmpty()) {
-                            item {
+                            item(key = "plan_debts_cards_hdr") {
                                 HisabText(
                                     text = s.creditCards,
                                     style = MaterialTheme.typography.titleMedium,
@@ -923,7 +931,7 @@ fun PlanHubScreen(
                                     animationSpec = HisabMotion.smallStateTween(reduced),
                                     label = "card_bar_color",
                                 )
-                                HisabCard(modifier = Modifier.animateItem().velocityTilt(maxDegrees = 4.0f)) {
+                                HisabCard(modifier = Modifier.animateItem()) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -979,7 +987,7 @@ fun PlanHubScreen(
                             }
                         }
 
-                        item {
+                        item(key = "plan_debts_add") {
                             HisabPrimaryButton(
                                 text = s.addDebt,
                                 icon = Icons.Outlined.Add,
@@ -989,7 +997,7 @@ fun PlanHubScreen(
                         }
 
                         if (state.debts.isEmpty()) {
-                            item {
+                            item(key = "plan_debts_empty") {
                                 HisabCard {
                                     BrandedEmptyState(
                                         title = s.noDebtsTitle,
@@ -1095,7 +1103,7 @@ fun PlanHubScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        item {
+                        item(key = "plan_goals_banner") {
                             val goalTopic = remember(state.goals) {
                                 CompanionEngine.topicForGoals(state.goals)
                             }
@@ -1108,7 +1116,7 @@ fun PlanHubScreen(
                                 profile = state.prefs.experienceProfile,
                             )
                         }
-                        item {
+                        item(key = "plan_goals_add") {
                             HisabPrimaryButton(
                                 text = s.addGoal,
                                 icon = Icons.Outlined.Add,
@@ -1117,7 +1125,7 @@ fun PlanHubScreen(
                             )
                         }
                         if (state.goals.isEmpty()) {
-                            item {
+                            item(key = "plan_goals_empty") {
                                 HisabCard {
                                     BrandedEmptyState(
                                         title = s.noGoalsTitle,
@@ -1138,10 +1146,7 @@ fun PlanHubScreen(
                                 )
                                 val pct = (ratio * 100f).toInt()
                                 PremiumCard(
-                                    modifier = Modifier
-                                        .animateItem()
-                                        .animateContentSize(HisabMotion.intSizeTween(reduced))
-                                        .velocityTilt(maxDegrees = 3.2f),
+                                    modifier = Modifier.animateItem(),
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),

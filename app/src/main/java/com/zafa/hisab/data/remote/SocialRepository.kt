@@ -3,6 +3,11 @@ package com.zafa.hisab.data.remote
 import android.content.Context
 import androidx.annotation.Keep
 import com.zafa.hisab.core.HisabIdGenerator
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -198,7 +203,46 @@ object SocialDomainRules {
     }
 }
 
-class SocialRepository(context: Context? = null) {
+interface SocialRemoteApi {
+    val currentUser: HisabUser?
+    suspend fun restGetArray(table: String, query: String): JSONArray
+    suspend fun restUpsert(table: String, body: JSONObject, onConflict: String? = null)
+    suspend fun restInsert(table: String, body: JSONObject)
+    suspend fun restPatch(table: String, query: String, body: JSONObject)
+    suspend fun restDelete(table: String, query: String)
+}
+
+private object SupabaseSocialRemoteApi : SocialRemoteApi {
+    override val currentUser: HisabUser?
+        get() = SupabaseClient.currentUser
+
+    override suspend fun restGetArray(table: String, query: String): JSONArray =
+        SupabaseClient.restGetArray(table, query)
+
+    override suspend fun restUpsert(table: String, body: JSONObject, onConflict: String?) {
+        SupabaseClient.restUpsert(table, body, onConflict)
+    }
+
+    override suspend fun restInsert(table: String, body: JSONObject) {
+        SupabaseClient.restInsert(table, body)
+    }
+
+    override suspend fun restPatch(table: String, query: String, body: JSONObject) {
+        SupabaseClient.restPatch(table, query, body)
+    }
+
+    override suspend fun restDelete(table: String, query: String) {
+        SupabaseClient.restDelete(table, query)
+    }
+}
+
+class SocialRepository @JvmOverloads constructor(
+    context: Context? = null,
+    private val remoteApi: SocialRemoteApi = SupabaseSocialRemoteApi,
+    private val idGenerator: () -> String = { HisabIdGenerator.generate() },
+) {
+    private val hisabIdMutex = Mutex()
+
     init {
         if (context != null) {
             SupabaseClient.init(context)
@@ -206,8 +250,16 @@ class SocialRepository(context: Context? = null) {
     }
 
     private fun requireUid(): String =
-        SupabaseClient.currentUser?.uid?.takeIf { it.isNotBlank() }
+        remoteApi.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Sign in required for social features.")
+
+    private inline fun <T> runCatchingSafe(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
 
     private fun enc(v: String): String = SupabaseClient.enc(v)
 
@@ -310,78 +362,162 @@ class SocialRepository(context: Context? = null) {
         photoDataUri: String,
         monitoringEnabled: Boolean,
         localCachedId: String = "",
-    ): Result<String> = runCatching {
-        val uid = requireUid()
-        val existingArr = SupabaseClient.restGetArray("public_profiles", "uid=eq.${enc(uid)}&limit=1")
-        val existingId = if (existingArr.length() > 0) {
-            existingArr.getJSONObject(0).optString("hisab_id").takeIf { it.isNotBlank() }
-        } else {
-            null
-        } ?: localCachedId.takeIf { HisabIdGenerator.isValidFormat(it) }
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatchingSafe {
+            hisabIdMutex.withLock {
+                val uid = requireUid()
+                val cleanName = displayName.trim().ifBlank {
+                    remoteApi.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Hisab User"
+                }.take(100)
 
-        val cleanName = displayName.trim().ifBlank {
-            SupabaseClient.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Hisab User"
-        }.take(100)
-
-        if (!existingId.isNullOrBlank()) {
-            val normalized = HisabIdGenerator.normalize(existingId)
-            SupabaseClient.restUpsert(
-                "hisab_ids",
-                JSONObject().put("hisab_id", normalized).put("uid", uid),
-                onConflict = "hisab_id",
-            )
-            SupabaseClient.restUpsert(
-                "public_profiles",
-                JSONObject()
-                    .put("uid", uid)
-                    .put("hisab_id", normalized)
-                    .put("display_name", cleanName)
-                    .put("photo_data_uri", photoDataUri)
-                    .put("monitoring_enabled", monitoringEnabled),
-                onConflict = "uid",
-            )
-            return@runCatching normalized
-        }
-
-        repeat(6) {
-            val candidate = HisabIdGenerator.generate()
-            val check = SupabaseClient.restGetArray("hisab_ids", "hisab_id=eq.${enc(candidate)}&limit=1")
-            if (check.length() == 0) {
-                val claimed = runCatching {
-                    SupabaseClient.restInsert(
-                        "hisab_ids",
-                        JSONObject().put("hisab_id", candidate).put("uid", uid),
-                    )
-                }.isSuccess
-                if (claimed) {
-                    SupabaseClient.restUpsert(
-                        "public_profiles",
-                        JSONObject()
-                            .put("uid", uid)
-                            .put("hisab_id", candidate)
-                            .put("display_name", cleanName)
-                            .put("photo_data_uri", photoDataUri)
-                            .put("monitoring_enabled", monitoringEnabled),
-                        onConflict = "uid",
-                    )
-                    return@runCatching candidate
+                // 1. Check saved public_profiles row for this authenticated UID.
+                val profileArr = remoteApi.restGetArray("public_profiles", "uid=eq.${enc(uid)}&limit=1")
+                val profileRow = if (profileArr.length() > 0) profileArr.optJSONObject(0) else null
+                val rawProfileId = profileRow?.optString("hisab_id").orEmpty()
+                if (HisabIdGenerator.isValidFormat(rawProfileId)) {
+                    val normalized = HisabIdGenerator.normalize(rawProfileId)
+                    // Ensure hisab_ids has the row if missing, but NEVER UPDATE hisab_ids (RLS is INSERT-only).
+                    val existingClaim = remoteApi.restGetArray("hisab_ids", "hisab_id=eq.${enc(normalized)}&limit=1")
+                    if (existingClaim.length() == 0) {
+                        runCatchingSafe {
+                            remoteApi.restInsert(
+                                "hisab_ids",
+                                JSONObject().put("hisab_id", normalized).put("uid", uid),
+                            )
+                        }
+                    }
+                    val needsProfileSync = profileRow == null ||
+                        profileRow.optString("display_name") != cleanName ||
+                        profileRow.optString("photo_data_uri") != photoDataUri ||
+                        profileRow.optBoolean("monitoring_enabled", false) != monitoringEnabled
+                    if (needsProfileSync) {
+                        upsertPublicProfile(uid, normalized, cleanName, photoDataUri, monitoringEnabled)
+                    }
+                    return@withLock normalized
                 }
+
+                // 2. Check if UID already claimed a row in hisab_ids (recovers partial earlier setup).
+                val ownedId = findExistingHisabIdForUid(uid)
+                if (ownedId != null) {
+                    upsertPublicProfile(uid, ownedId, cleanName, photoDataUri, monitoringEnabled)
+                    return@withLock ownedId
+                }
+
+                // 3. Reclaim localCachedId only if unowned or already owned by this exact UID.
+                if (HisabIdGenerator.isValidFormat(localCachedId)) {
+                    val cachedNormalized = HisabIdGenerator.normalize(localCachedId)
+                    val idArr = remoteApi.restGetArray("hisab_ids", "hisab_id=eq.${enc(cachedNormalized)}&limit=1")
+                    val cachedOwner = if (idArr.length() > 0) idArr.getJSONObject(0).optString("uid") else ""
+                    if (cachedOwner == uid) {
+                        upsertPublicProfile(uid, cachedNormalized, cleanName, photoDataUri, monitoringEnabled)
+                        return@withLock cachedNormalized
+                    } else if (idArr.length() == 0) {
+                        val claimed = tryClaimHisabId(candidate = cachedNormalized, uid = uid)
+                        if (claimed == ClaimOutcome.CLAIMED) {
+                            upsertPublicProfile(uid, cachedNormalized, cleanName, photoDataUri, monitoringEnabled)
+                            return@withLock cachedNormalized
+                        }
+                        val concurrentOwned = findExistingHisabIdForUid(uid)
+                        if (concurrentOwned != null) {
+                            upsertPublicProfile(uid, concurrentOwned, cleanName, photoDataUri, monitoringEnabled)
+                            return@withLock concurrentOwned
+                        }
+                    }
+                }
+
+                // 4. Generate a fresh unique Hisab ID and persist permanently in hisab_ids + public_profiles.
+                repeat(MAX_ID_GENERATION_ATTEMPTS) {
+                    val candidate = HisabIdGenerator.normalize(idGenerator())
+                    if (HisabIdGenerator.isValidFormat(candidate)) {
+                        val check = remoteApi.restGetArray("hisab_ids", "hisab_id=eq.${enc(candidate)}&limit=1")
+                        if (check.length() == 0) {
+                            when (tryClaimHisabId(candidate = candidate, uid = uid)) {
+                                ClaimOutcome.CLAIMED -> {
+                                    upsertPublicProfile(uid, candidate, cleanName, photoDataUri, monitoringEnabled)
+                                    return@withLock candidate
+                                }
+                                ClaimOutcome.CONFLICT -> {
+                                    // Check if another concurrent session already saved an ID for this UID.
+                                    val concurrentOwned = findExistingHisabIdForUid(uid)
+                                    if (concurrentOwned != null) {
+                                        upsertPublicProfile(uid, concurrentOwned, cleanName, photoDataUri, monitoringEnabled)
+                                        return@withLock concurrentOwned
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                error("Unable to allocate unique Hisab ID. Please retry.")
             }
         }
-        error("Unable to allocate unique Hisab ID. Please retry.")
     }
 
-    suspend fun lookupUserByHisabId(rawId: String): Result<PublicProfileDoc?> = runCatching {
-        val uid = requireUid()
-        val clean = HisabIdGenerator.normalize(rawId)
-        if (!HisabIdGenerator.isValidFormat(clean)) return@runCatching null
-        val idArr = SupabaseClient.restGetArray("hisab_ids", "hisab_id=eq.${enc(clean)}&limit=1")
-        if (idArr.length() == 0) return@runCatching null
-        val targetUid = idArr.getJSONObject(0).optString("uid")
-        if (targetUid.isBlank() || targetUid == uid) return@runCatching null
-        if (isBlockedEitherWay(uid, targetUid)) return@runCatching null
-        val pubArr = SupabaseClient.restGetArray("public_profiles", "uid=eq.${enc(targetUid)}&limit=1")
-        if (pubArr.length() == 0) null else parsePublicProfile(pubArr.getJSONObject(0))
+    private enum class ClaimOutcome { CLAIMED, CONFLICT }
+
+    private suspend fun tryClaimHisabId(candidate: String, uid: String): ClaimOutcome {
+        return try {
+            remoteApi.restInsert(
+                "hisab_ids",
+                JSONObject().put("hisab_id", candidate).put("uid", uid),
+            )
+            ClaimOutcome.CLAIMED
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            if (isConflictError(t)) ClaimOutcome.CONFLICT else throw t
+        }
+    }
+
+    private fun isConflictError(t: Throwable): Boolean {
+        val msg = (t.message ?: "").lowercase()
+        return msg.contains("23505") ||
+            msg.contains("duplicate") ||
+            msg.contains("already exists") ||
+            msg.contains("unique") ||
+            msg.contains("409") ||
+            msg.contains("conflict")
+    }
+
+    private suspend fun findExistingHisabIdForUid(uid: String): String? {
+        val arr = remoteApi.restGetArray("hisab_ids", "uid=eq.${enc(uid)}&limit=1")
+        if (arr.length() == 0) return null
+        val raw = arr.getJSONObject(0).optString("hisab_id")
+        return raw.takeIf { HisabIdGenerator.isValidFormat(it) }?.let { HisabIdGenerator.normalize(it) }
+    }
+
+    private suspend fun upsertPublicProfile(
+        uid: String,
+        hisabId: String,
+        cleanName: String,
+        photoDataUri: String,
+        monitoringEnabled: Boolean,
+    ) {
+        remoteApi.restUpsert(
+            "public_profiles",
+            JSONObject()
+                .put("uid", uid)
+                .put("hisab_id", hisabId)
+                .put("display_name", cleanName)
+                .put("photo_data_uri", photoDataUri)
+                .put("monitoring_enabled", monitoringEnabled),
+            onConflict = "uid",
+        )
+    }
+
+    suspend fun lookupUserByHisabId(rawId: String): Result<PublicProfileDoc?> = withContext(Dispatchers.IO) {
+        runCatchingSafe {
+            val uid = requireUid()
+            val clean = HisabIdGenerator.normalize(rawId)
+            if (!HisabIdGenerator.isValidFormat(clean)) return@runCatchingSafe null
+            val idArr = remoteApi.restGetArray("hisab_ids", "hisab_id=eq.${enc(clean)}&limit=1")
+            if (idArr.length() == 0) return@runCatchingSafe null
+            val targetUid = idArr.getJSONObject(0).optString("uid")
+            if (targetUid.isBlank() || targetUid == uid) return@runCatchingSafe null
+            if (isBlockedEitherWay(uid, targetUid)) return@runCatchingSafe null
+            val pubArr = remoteApi.restGetArray("public_profiles", "uid=eq.${enc(targetUid)}&limit=1")
+            if (pubArr.length() == 0) null else parsePublicProfile(pubArr.getJSONObject(0))
+        }
     }
 
     private val recentFriendRequestTimestamps = mutableListOf<Long>()
@@ -718,47 +854,50 @@ class SocialRepository(context: Context? = null) {
         )
     }
 
-    suspend fun loadSocialState(cachedHisabId: String = ""): Result<SocialUiSnapshot> = runCatching {
-        val uid = requireUid()
-        val pubArr = SupabaseClient.restGetArray("public_profiles", "uid=eq.${enc(uid)}&limit=1")
-        val hisabId = if (pubArr.length() > 0) pubArr.getJSONObject(0).optString("hisab_id").ifBlank { cachedHisabId } else cachedHisabId
-        val friends = fetchMyFriends(uid)
+    suspend fun loadSocialState(cachedHisabId: String = ""): Result<SocialUiSnapshot> = withContext(Dispatchers.IO) {
+        runCatchingSafe {
+            val uid = requireUid()
+            val pubArr = remoteApi.restGetArray("public_profiles", "uid=eq.${enc(uid)}&limit=1")
+            val profileHisabId = if (pubArr.length() > 0) pubArr.getJSONObject(0).optString("hisab_id") else ""
+            val hisabId = profileHisabId.ifBlank { findExistingHisabIdForUid(uid).orEmpty() }.ifBlank { cachedHisabId }
+            val friends = fetchMyFriends(uid)
 
-        val reqArr = SupabaseClient.restGetArray("friend_requests", "or=(from_uid.eq.${enc(uid)},to_uid.eq.${enc(uid)})")
-        val allReqs = buildList { for (i in 0 until reqArr.length()) reqArr.optJSONObject(i)?.let { add(parseFriendRequest(it)) } }
+            val reqArr = remoteApi.restGetArray("friend_requests", "or=(from_uid.eq.${enc(uid)},to_uid.eq.${enc(uid)})")
+            val allReqs = buildList { for (i in 0 until reqArr.length()) reqArr.optJSONObject(i)?.let { add(parseFriendRequest(it)) } }
 
-        val blockArr = SupabaseClient.restGetArray("blocks", "blocker_uid=eq.${enc(uid)}")
-        val blocks = buildList { for (i in 0 until blockArr.length()) blockArr.optJSONObject(i)?.let { add(parseBlock(it)) } }
+            val blockArr = remoteApi.restGetArray("blocks", "blocker_uid=eq.${enc(uid)}")
+            val blocks = buildList { for (i in 0 until blockArr.length()) blockArr.optJSONObject(i)?.let { add(parseBlock(it)) } }
 
-        val monArr = SupabaseClient.restGetArray("monitoring_requests", "or=(viewer_uid.eq.${enc(uid)},owner_uid.eq.${enc(uid)})")
-        val monReqs = buildList { for (i in 0 until monArr.length()) monArr.optJSONObject(i)?.let { add(parseMonitoringRequest(it)) } }
+            val monArr = remoteApi.restGetArray("monitoring_requests", "or=(viewer_uid.eq.${enc(uid)},owner_uid.eq.${enc(uid)})")
+            val monReqs = buildList { for (i in 0 until monArr.length()) monArr.optJSONObject(i)?.let { add(parseMonitoringRequest(it)) } }
 
-        val myGrantArr = SupabaseClient.restGetArray("monitoring_grants", "owner_uid=eq.${enc(uid)}&active=eq.true")
-        val myGrants = buildList { for (i in 0 until myGrantArr.length()) myGrantArr.optJSONObject(i)?.let { add(parseMonitoringGrant(it)) } }
+            val myGrantArr = remoteApi.restGetArray("monitoring_grants", "owner_uid=eq.${enc(uid)}&active=eq.true")
+            val myGrants = buildList { for (i in 0 until myGrantArr.length()) myGrantArr.optJSONObject(i)?.let { add(parseMonitoringGrant(it)) } }
 
-        val viewGrantArr = SupabaseClient.restGetArray("monitoring_grants", "viewer_uid=eq.${enc(uid)}&active=eq.true")
-        val grantsICanView = buildList { for (i in 0 until viewGrantArr.length()) viewGrantArr.optJSONObject(i)?.let { add(parseMonitoringGrant(it)) } }
+            val viewGrantArr = remoteApi.restGetArray("monitoring_grants", "viewer_uid=eq.${enc(uid)}&active=eq.true")
+            val grantsICanView = buildList { for (i in 0 until viewGrantArr.length()) viewGrantArr.optJSONObject(i)?.let { add(parseMonitoringGrant(it)) } }
 
-        val logArr = SupabaseClient.restGetArray("monitoring_logs", "owner_uid=eq.${enc(uid)}&order=created_at.desc&limit=30")
-        val ownerLogs = buildList { for (i in 0 until logArr.length()) logArr.optJSONObject(i)?.let { add(parseMonitoringLog(it)) } }
+            val logArr = remoteApi.restGetArray("monitoring_logs", "owner_uid=eq.${enc(uid)}&order=created_at.desc&limit=30")
+            val ownerLogs = buildList { for (i in 0 until logArr.length()) logArr.optJSONObject(i)?.let { add(parseMonitoringLog(it)) } }
 
-        SocialUiSnapshot(
-            myHisabId = hisabId,
-            friends = friends,
-            incomingFriendRequests = allReqs.filter { it.toUid == uid && it.status == "PENDING" },
-            outgoingFriendRequests = allReqs.filter { it.fromUid == uid && it.status == "PENDING" },
-            blockedUsers = blocks,
-            incomingMonitoringRequests = monReqs.filter { it.ownerUid == uid && it.status == "PENDING" },
-            outgoingMonitoringRequests = monReqs.filter { it.viewerUid == uid && it.status == "PENDING" },
-            myGrantsToViewers = myGrants,
-            grantsICanView = grantsICanView,
-            auditLogs = ownerLogs,
-            isLoading = false,
-        )
+            SocialUiSnapshot(
+                myHisabId = hisabId,
+                friends = friends,
+                incomingFriendRequests = allReqs.filter { it.toUid == uid && it.status == "PENDING" },
+                outgoingFriendRequests = allReqs.filter { it.fromUid == uid && it.status == "PENDING" },
+                blockedUsers = blocks,
+                incomingMonitoringRequests = monReqs.filter { it.ownerUid == uid && it.status == "PENDING" },
+                outgoingMonitoringRequests = monReqs.filter { it.viewerUid == uid && it.status == "PENDING" },
+                myGrantsToViewers = myGrants,
+                grantsICanView = grantsICanView,
+                auditLogs = ownerLogs,
+                isLoading = false,
+            )
+        }
     }
 
     private suspend fun fetchMyFriends(uid: String): List<FriendshipDoc> {
-        val arr = SupabaseClient.restGetArray("friendships", "or=(uid1.eq.${enc(uid)},uid2.eq.${enc(uid)})")
+        val arr = remoteApi.restGetArray("friendships", "or=(uid1.eq.${enc(uid)},uid2.eq.${enc(uid)})")
         return buildList {
             for (i in 0 until arr.length()) {
                 arr.optJSONObject(i)?.let { add(parseFriendship(it)) }
@@ -769,7 +908,7 @@ class SocialRepository(context: Context? = null) {
     private suspend fun isBlockedEitherWay(uidA: String, uidB: String): Boolean {
         val b1 = SocialDomainRules.blockDocId(uidA, uidB)
         val b2 = SocialDomainRules.blockDocId(uidB, uidA)
-        val arr = SupabaseClient.restGetArray("blocks", "or=(id.eq.${enc(b1)},id.eq.${enc(b2)})&limit=1")
+        val arr = remoteApi.restGetArray("blocks", "or=(id.eq.${enc(b1)},id.eq.${enc(b2)})&limit=1")
         return arr.length() > 0
     }
 
@@ -800,5 +939,6 @@ class SocialRepository(context: Context? = null) {
     private companion object {
         const val REQUEST_RATE_WINDOW_MS = 10 * 60 * 1000L
         const val MAX_REQUESTS_PER_WINDOW = 10
+        const val MAX_ID_GENERATION_ATTEMPTS = 8
     }
 }

@@ -208,6 +208,9 @@ create table if not exists public.hisab_ids (
   claimed_at timestamptz not null default now()
 );
 
+create index if not exists idx_hisab_ids_uid
+  on public.hisab_ids (uid);
+
 alter table public.hisab_ids enable row level security;
 drop policy if exists "hisab_ids_read_auth" on public.hisab_ids;
 create policy "hisab_ids_read_auth"

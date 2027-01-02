@@ -57,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -122,15 +123,15 @@ fun LedgerScreen(
     val bnDigits = state.prefs.useBanglaDigits
     val masked = state.prefs.privacyMode
 
-    var query by remember { mutableStateOf("") }
-    var typeFilter by remember { mutableStateOf("ALL") }
-    var accountFilter by remember { mutableStateOf<String?>(null) }
-    var categoryFilter by remember { mutableStateOf<String?>(null) }
-    var sortHigh by remember { mutableStateOf(false) }
-    var calendarMode by remember { mutableStateOf(false) }
-    var monthOffset by remember { mutableIntStateOf(0) }
-    var selectedDay by remember { mutableStateOf<Int?>(null) }
-    var expandedTxId by remember { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var typeFilter by rememberSaveable { mutableStateOf("ALL") }
+    var accountFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var categoryFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var sortHigh by rememberSaveable { mutableStateOf(false) }
+    var calendarMode by rememberSaveable { mutableStateOf(false) }
+    var monthOffset by rememberSaveable { mutableIntStateOf(0) }
+    var selectedDay by rememberSaveable { mutableStateOf<Int?>(null) }
+    var expandedTxId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val catsMap = remember(state.categories) { state.categories.associateBy { it.id } }
     val accMap = remember(state.accounts) { state.accounts.associateBy { it.id } }
@@ -266,7 +267,7 @@ fun LedgerScreen(
         verticalArrangement = Arrangement.spacedBy(mode.itemSpacing),
     ) {
         // Editorial Header
-        item {
+        item(key = "ledger_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -296,7 +297,7 @@ fun LedgerScreen(
 
         // Compact Summary Strip
         if (state.transactions.isNotEmpty()) {
-            item {
+            item(key = "ledger_summary") {
                 val net = filteredIncomeMinor - filteredExpenseMinor
                 val netColor by animateColorAsState(
                     targetValue = if (net >= 0) extra.income else extra.expense,
@@ -358,7 +359,7 @@ fun LedgerScreen(
         }
 
         // Standardized Search Field
-        item {
+        item(key = "ledger_search") {
             HisabStaggeredReveal(index = 1) {
                 HisabSearchField(
                     query = query,
@@ -371,7 +372,7 @@ fun LedgerScreen(
         }
 
         // Type + Account + Category Filter Strips (Tap Pill Glide)
-        item {
+        item(key = "ledger_filters") {
             HisabStaggeredReveal(index = 2) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HisabScrollablePillStrip(
@@ -427,7 +428,7 @@ fun LedgerScreen(
         }
 
         // Calendar Grid Mode (Animated expand + month slide transition)
-        item {
+        item(key = "ledger_calendar") {
             AnimatedVisibility(
                 visible = calendarMode,
                 enter = HisabMotion.expandableEnter(reduced),
@@ -492,18 +493,23 @@ fun LedgerScreen(
                         val firstDayOfWeek = offsetCal.get(Calendar.DAY_OF_WEEK) - 1
                         val dayMarks = remember(state.transactions, yr, mo) {
                             val map = mutableMapOf<Int, Pair<Boolean, Boolean>>()
+                            val tc = Calendar.getInstance()
                             for (tx in state.transactions) {
-                                val tc = Calendar.getInstance().apply { timeInMillis = tx.txTimestampMillis }
+                                tc.timeInMillis = tx.txTimestampMillis
                                 if (tc.get(Calendar.YEAR) == yr && tc.get(Calendar.MONTH) == mo) {
                                     val d = tc.get(Calendar.DAY_OF_MONTH)
                                     val prev = map[d] ?: (false to false)
-                                    val inc = prev.first || tx.txType in listOf("INCOME", "REFUND")
+                                    val inc = prev.first || tx.txType == "INCOME" || tx.txType == "REFUND"
                                     val exp = prev.second || tx.txType == "EXPENSE"
                                     map[d] = inc to exp
                                 }
                             }
                             map
                         }
+                        val nowCal = remember { Calendar.getInstance() }
+                        val todayYr = nowCal.get(Calendar.YEAR)
+                        val todayMo = nowCal.get(Calendar.MONTH)
+                        val todayDay = nowCal.get(Calendar.DAY_OF_MONTH)
 
                         Column {
                             val totalCells = firstDayOfWeek + daysInMonth
@@ -515,29 +521,15 @@ fun LedgerScreen(
                                         val dayNum = cellIdx - firstDayOfWeek + 1
                                         if (dayNum in 1..daysInMonth) {
                                             val isSelected = selectedDay == dayNum
-                                            val nowCal = remember { Calendar.getInstance() }
-                                            val isToday = yr == nowCal.get(Calendar.YEAR) &&
-                                                mo == nowCal.get(Calendar.MONTH) &&
-                                                dayNum == nowCal.get(Calendar.DAY_OF_MONTH)
+                                            val isToday = yr == todayYr && mo == todayMo && dayNum == todayDay
                                             val mark = dayMarks[dayNum]
-                                            val cellBg by animateColorAsState(
-                                                targetValue = if (isSelected) extra.brandPrimary else Color.Transparent,
-                                                animationSpec = HisabMotion.fastTween(reduced),
-                                                label = "cal_day_bg",
-                                            )
-                                            val cellScale by animateFloatAsState(
-                                                targetValue = if (isSelected && !reduced) 1.08f else 1f,
-                                                animationSpec = HisabMotion.bouncySpringOrSnap(reduced),
-                                                label = "cal_day_scale",
-                                            )
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .aspectRatio(1f)
                                                     .padding(2.dp)
-                                                    .scale(cellScale)
                                                     .clip(CircleShape)
-                                                    .background(cellBg)
+                                                    .background(if (isSelected) extra.brandPrimary else Color.Transparent)
                                                     .then(
                                                         if (isToday && !isSelected) {
                                                             Modifier.border(1.dp, extra.secondary.copy(alpha = 0.7f), CircleShape)
@@ -575,7 +567,7 @@ fun LedgerScreen(
 
         // Empty or Filtered Results
         if (filtered.isEmpty()) {
-            item {
+            item(key = "ledger_empty") {
                 PremiumCard {
                     BrandedEmptyState(
                         title = if (state.transactions.isEmpty()) s.noTransactionsTitle else s.noFilterMatches,
@@ -600,9 +592,7 @@ fun LedgerScreen(
             item(key = "sorted_high_list") {
                 PremiumCard(
                     contentPadding = 0.dp,
-                    modifier = Modifier
-                        .animateItem()
-                        .animateContentSize(HisabMotion.intSizeTween(reduced)),
+                    modifier = Modifier.animateItem(),
                 ) {
                     Column {
                         filtered.forEachIndexed { idx, tx ->
@@ -662,9 +652,7 @@ fun LedgerScreen(
                 item(key = "group_${group.dayKey}") {
                     PremiumCard(
                         contentPadding = 0.dp,
-                        modifier = Modifier
-                            .animateItem()
-                            .animateContentSize(HisabMotion.intSizeTween(reduced)),
+                        modifier = Modifier.animateItem(),
                     ) {
                         Column {
                             group.transactions.forEachIndexed { idx, tx ->

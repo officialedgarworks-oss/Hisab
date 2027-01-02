@@ -194,7 +194,7 @@ fun SettingsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
+        item(key = "settings_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -228,7 +228,7 @@ fun SettingsScreen(
         }
 
         // 1. Profile & Hisab ID (Avatar, Display Name, Hisab ID, Sign-in/Sync, Experience Profile)
-        item {
+        item(key = "settings_profile") {
             HisabStaggeredReveal(index = 0) {
                 ProfileAndHisabIdCard(
                     state = state,
@@ -245,7 +245,7 @@ fun SettingsScreen(
         }
 
         // 2. Friends & Permissions (Exact ID Lookup, Friend Requests, Block, Read-only Monitoring Grants)
-        item {
+        item(key = "settings_friends") {
             HisabStaggeredReveal(index = 1) {
                 FriendsAndPermissionsCard(
                     state = state,
@@ -271,9 +271,9 @@ fun SettingsScreen(
         }
 
         // 3. Language & Appearance
-        item {
+        item(key = "settings_appearance") {
             HisabStaggeredReveal(index = 2) {
-                PremiumCard(modifier = Modifier.animateContentSize(HisabMotion.intSizeTween(reduced))) {
+                PremiumCard {
                     ExpandableSettingsHeader(
                         title = s.appearance,
                         expanded = appearanceExpanded,
@@ -394,7 +394,7 @@ fun SettingsScreen(
         }
 
         // 4. Budget Preferences (Payday Cycle Start Day, Zero-Based Mode & Accounts/Wallets)
-        item {
+        item(key = "settings_budget") {
             HisabStaggeredReveal(index = 3) {
                 BudgetPreferencesAndAccountsCard(
                     state = state,
@@ -408,7 +408,7 @@ fun SettingsScreen(
         }
 
         // 5. Notifications
-        item {
+        item(key = "settings_notifications") {
             HisabStaggeredReveal(index = 3) {
                 NotificationsPreferencesCard(
                     state = state,
@@ -424,9 +424,9 @@ fun SettingsScreen(
         }
 
         // 6. Privacy & Security
-        item {
+        item(key = "settings_privacy") {
             HisabStaggeredReveal(index = 4) {
-                PremiumCard(modifier = Modifier.animateContentSize(HisabMotion.intSizeTween(reduced))) {
+                PremiumCard {
                     ExpandableSettingsHeader(
                         title = s.privacySecurity,
                         expanded = privacyExpanded,
@@ -560,9 +560,9 @@ fun SettingsScreen(
         }
 
         // 7. Backup & Sync
-        item {
+        item(key = "settings_backup") {
             HisabStaggeredReveal(index = 4) {
-                PremiumCard(modifier = Modifier.animateContentSize(HisabMotion.intSizeTween(reduced))) {
+                PremiumCard {
                     ExpandableSettingsHeader(
                         title = s.settingsBackupSyncSection,
                         expanded = backupExpanded,
@@ -615,9 +615,9 @@ fun SettingsScreen(
         }
 
         // 8. About Hisab
-        item {
+        item(key = "settings_about") {
             HisabStaggeredReveal(index = 5) {
-                PremiumCard(modifier = Modifier.animateContentSize(HisabMotion.intSizeTween(reduced))) {
+                PremiumCard {
                     ExpandableSettingsHeader(
                         title = s.aboutTitle,
                         expanded = aboutExpanded,
@@ -645,7 +645,7 @@ fun SettingsScreen(
         }
 
         // Danger Zone — Delete Data
-        item {
+        item(key = "settings_delete") {
             HisabDestructiveButton(
                 text = s.deleteAccount,
                 icon = Icons.Outlined.DeleteForever,

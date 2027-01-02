@@ -111,17 +111,32 @@ object SupabaseClient {
     private val _sessionStatus = MutableStateFlow(AuthSessionStatus.NOT_AUTHENTICATED)
     val sessionStatus: StateFlow<AuthSessionStatus> = _sessionStatus.asStateFlow()
 
+    fun isValidSupabaseUrl(url: String): Boolean {
+        val cleaned = url.trim().removeSurrounding("\"").removeSurrounding("'").trimEnd('/')
+        return cleaned.startsWith("https://") &&
+            cleaned.length > "https://".length &&
+            !cleaned.any { it.isWhitespace() } &&
+            !cleaned.contains("YOUR_", ignoreCase = true)
+    }
+
+    fun isValidSupabaseAnonKey(key: String): Boolean {
+        val cleaned = key.trim().removeSurrounding("\"").removeSurrounding("'")
+        return cleaned.isNotBlank() &&
+            !cleaned.any { it.isWhitespace() } &&
+            !cleaned.contains("YOUR_", ignoreCase = true)
+    }
+
     val baseUrl: String
-        get() = BuildConfig.SUPABASE_URL.trim().trimEnd('/')
+        get() = BuildConfig.SUPABASE_URL.trim().removeSurrounding("\"").removeSurrounding("'").trimEnd('/')
 
     val anonKey: String
-        get() = BuildConfig.SUPABASE_ANON_KEY.trim()
+        get() = BuildConfig.SUPABASE_ANON_KEY.trim().removeSurrounding("\"").removeSurrounding("'")
 
     val googleWebClientId: String
-        get() = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
+        get() = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim().removeSurrounding("\"").removeSurrounding("'")
 
     val isConfigured: Boolean
-        get() = baseUrl.startsWith("https://") && anonKey.isNotBlank()
+        get() = isValidSupabaseUrl(baseUrl) && isValidSupabaseAnonKey(anonKey)
 
     val supabaseSdk: SupabaseSdkClient?
         get() = sdk

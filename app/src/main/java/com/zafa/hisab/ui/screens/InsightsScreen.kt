@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,14 +137,14 @@ fun InsightsScreen(
     val profileCfg = state.profileConfig
     val isProMode = profileCfg.profile == ExperienceProfile.PROFESSIONAL
     val isStudentMode = profileCfg.profile == ExperienceProfile.STUDENT
-    var timeframe by remember(profileCfg.profile) {
+    var timeframe by rememberSaveable(profileCfg.profile) {
         mutableStateOf(
             if (profileCfg.defaultOverviewRangeDays <= 7) AnalyticsTimeframe.WEEK else AnalyticsTimeframe.MONTH
         )
     }
-    var selectedCatId by remember { mutableStateOf<String?>(null) }
-    var selectedTrendIdx by remember { mutableStateOf<Int?>(null) }
-    var catChartMode by remember { mutableIntStateOf(0) } // 0 = Donut, 1 = Sorted Bars
+    var selectedCatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedTrendIdx by rememberSaveable { mutableStateOf<Int?>(null) }
+    var catChartMode by rememberSaveable { mutableIntStateOf(0) } // 0 = Donut, 1 = Sorted Bars
 
     val catsMap = remember(state.categories) { state.categories.associateBy { it.id } }
 
@@ -224,7 +225,7 @@ fun InsightsScreen(
         verticalArrangement = Arrangement.spacedBy(mode.sectionGap),
     ) {
         // Header & Timeframe Selector
-        item {
+        item(key = "insights_header") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -323,7 +324,7 @@ fun InsightsScreen(
         }
 
         if (timeframeTxs.isEmpty()) {
-            item {
+            item(key = "insights_empty") {
                 HisabCard {
                     BrandedEmptyState(
                         title = s.insufficientAnalyticsTitle,
@@ -336,7 +337,7 @@ fun InsightsScreen(
             }
         } else {
             // 1. Income vs Expense + Previous Period Delta (gradient bars + table toggle)
-            item {
+            item(key = "insights_cashflow") {
                 val net = tfIncomeMinor - tfExpenseMinor
                 val maxVal = maxOf(tfIncomeMinor, tfExpenseMinor, 1L).toFloat()
                 val targetIncRatio = if (tfIncomeMinor > 0L) (tfIncomeMinor.toFloat() / maxVal).coerceIn(0.03f, 1f) else 0f
@@ -366,23 +367,25 @@ fun InsightsScreen(
                     label = "insights_net_color",
                 )
 
-                val cashflowRows = listOf(
-                    HisabChartTableRow(
-                        label = s.income,
-                        primaryValue = MoneyMath.formatMoney(tfIncomeMinor, cur, bnDigits, privacyMasked = masked),
-                        accentColor = extra.income,
-                    ),
-                    HisabChartTableRow(
-                        label = s.expense,
-                        primaryValue = MoneyMath.formatMoney(tfExpenseMinor, cur, bnDigits, privacyMasked = masked),
-                        accentColor = extra.expense,
-                    ),
-                    HisabChartTableRow(
-                        label = s.netFlow,
-                        primaryValue = MoneyMath.formatMoney(net, cur, bnDigits, showPlus = true, privacyMasked = masked),
-                        accentColor = netColor,
-                    ),
-                )
+                val cashflowRows = remember(tfIncomeMinor, tfExpenseMinor, net, cur, bnDigits, masked, netColor, s.income, s.expense, s.netFlow) {
+                    listOf(
+                        HisabChartTableRow(
+                            label = s.income,
+                            primaryValue = MoneyMath.formatMoney(tfIncomeMinor, cur, bnDigits, privacyMasked = masked),
+                            accentColor = extra.income,
+                        ),
+                        HisabChartTableRow(
+                            label = s.expense,
+                            primaryValue = MoneyMath.formatMoney(tfExpenseMinor, cur, bnDigits, privacyMasked = masked),
+                            accentColor = extra.expense,
+                        ),
+                        HisabChartTableRow(
+                            label = s.netFlow,
+                            primaryValue = MoneyMath.formatMoney(net, cur, bnDigits, showPlus = true, privacyMasked = masked),
+                            accentColor = netColor,
+                        ),
+                    )
+                }
 
                 HisabStaggeredReveal(index = 0) {
                 HisabChartContainer(
@@ -460,7 +463,7 @@ fun InsightsScreen(
             // 2. Interactive Spending Trend Line + Y-Axis Scale + Animated Curve Draw + Table Toggle
             val maxBucket = trendPoints.maxOfOrNull { it.second } ?: 0L
             if (maxBucket > 0L) {
-                item {
+                item(key = "insights_trend") {
                     val lineColor = extra.primary
                     val fillTop = extra.secondary.copy(alpha = 0.28f)
                     val gridColor = extra.border.copy(alpha = 0.65f)
@@ -485,19 +488,7 @@ fun InsightsScreen(
                         }
                     }
 
-                    val activePulse = if (activeIdx != null && !reduced) {
-                        val inf = rememberInfiniteTransition(label = "trend_active_pulse")
-                        val r by inf.animateFloat(
-                            initialValue = 8.5f,
-                            targetValue = 13.5f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-                                repeatMode = RepeatMode.Reverse,
-                            ),
-                            label = "trend_pulse_r",
-                        )
-                        r
-                    } else 10f
+                    val activePulse = 11f
 
                     HisabStaggeredReveal(index = 1) {
                     HisabChartContainer(
@@ -651,7 +642,7 @@ fun InsightsScreen(
 
             // 3. Category Breakdown Donut <-> Sorted Bar Comparison (auto-fallback to bars when > 6 categories)
             if (catTotals.isNotEmpty()) {
-                item {
+                item(key = "insights_categories") {
                     val total = catTotals.sumOf { it.second.second }.coerceAtLeast(1L).toFloat()
                     val forceComparisonBars = catTotals.size > 6
                     val showBarMode = forceComparisonBars || catChartMode == 1

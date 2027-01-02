@@ -400,11 +400,13 @@ fun Modifier.velocityTilt(
                         val delta = change.position - change.previousPosition
                         val vx = (delta.x / w).coerceIn(-0.4f, 0.4f)
                         val vy = (delta.y / h).coerceIn(-0.4f, 0.4f)
-                        targetRot.value = Offset(
-                            x = (-(ny + vy * 1.2f) * maxDegrees).coerceIn(-maxDegrees, maxDegrees),
-                            y = ((nx + vx * 1.2f) * maxDegrees).coerceIn(-maxDegrees, maxDegrees),
-                        )
-                        isTouching = true
+                        val nextX = (-(ny + vy * 1.2f) * maxDegrees).coerceIn(-maxDegrees, maxDegrees)
+                        val nextY = ((nx + vx * 1.2f) * maxDegrees).coerceIn(-maxDegrees, maxDegrees)
+                        val prev = targetRot.value
+                        if (!isTouching || kotlin.math.abs(nextX - prev.x) > 0.35f || kotlin.math.abs(nextY - prev.y) > 0.35f) {
+                            targetRot.value = Offset(nextX, nextY)
+                            isTouching = true
+                        }
                     } else if (isTouching) {
                         isTouching = false
                         targetRot.value = Offset.Zero

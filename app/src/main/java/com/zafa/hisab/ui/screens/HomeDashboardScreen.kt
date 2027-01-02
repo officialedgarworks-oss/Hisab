@@ -67,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -205,19 +206,12 @@ fun HomeDashboardScreen(
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showProCustomizeSheet by remember { mutableStateOf(false) }
     var heroMenuOpen by remember { mutableStateOf(false) }
-    var selectedAccountId by remember { mutableStateOf<String?>(null) }
-    var overviewRange by remember(profileCfg.profile) {
+    var selectedAccountId by rememberSaveable { mutableStateOf<String?>(null) }
+    var overviewRange by rememberSaveable(profileCfg.profile) {
         mutableStateOf(if (profileCfg.defaultOverviewRangeDays >= 30) HomeOverviewRange.MONTH else HomeOverviewRange.WEEK)
     }
 
-    val heroReveal = remember { Animatable(if (reduced) 1f else 0f) }
-    LaunchedEffect(reduced) {
-        if (reduced) {
-            heroReveal.snapTo(1f)
-        } else if (heroReveal.value < 1f) {
-            heroReveal.animateTo(1f, HisabMotion.enterTween(HisabMotion.ENTRANCE_MS, reduced = false))
-        }
-    }
+    val heroReveal = remember { Animatable(1f) }
 
     val catsMap = remember(state.categories) { state.categories.associateBy { it.id } }
     val accMap = remember(state.accounts) { state.accounts.associateBy { it.id } }
@@ -365,9 +359,7 @@ fun HomeDashboardScreen(
             if (reduced) {
                 androidx.compose.animation.fadeIn(tween(0)) togetherWith androidx.compose.animation.fadeOut(tween(0))
             } else {
-                (androidx.compose.animation.fadeIn(HisabMotion.enterTween(HisabMotion.NAV_MS, reduced = false)) +
-                    androidx.compose.animation.scaleIn(initialScale = 0.985f, animationSpec = HisabMotion.enterTween(HisabMotion.NAV_MS, reduced = false))) togetherWith
-                    androidx.compose.animation.fadeOut(HisabMotion.exitTween(HisabMotion.FAST_MS, reduced = false))
+                androidx.compose.animation.fadeIn(tween(90)) togetherWith androidx.compose.animation.fadeOut(tween(70))
             }
         },
         label = "home_profile_crossfade",
@@ -490,27 +482,11 @@ fun HomeDashboardScreen(
                                     )
                                 }
                             } else if (alerts.isNotEmpty()) {
-                                val alertScale = if (reduced) {
-                                    1f
-                                } else {
-                                    val inf = rememberInfiniteTransition(label = "alert_dot_pulse")
-                                    val sAnim by inf.animateFloat(
-                                        initialValue = 1f,
-                                        targetValue = 1.35f,
-                                        animationSpec = infiniteRepeatable(
-                                            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                                            repeatMode = RepeatMode.Reverse,
-                                        ),
-                                        label = "alert_dot_s",
-                                    )
-                                    sAnim
-                                }
                                 Box(
                                     modifier = Modifier
                                         .size(8.dp)
                                         .align(Alignment.TopEnd)
                                         .padding(top = 8.dp, end = 8.dp)
-                                        .scale(alertScale)
                                         .clip(CircleShape)
                                         .background(if (alerts.any { it.isUrgent }) extra.expense else extra.warning),
                                 )
@@ -570,17 +546,10 @@ fun HomeDashboardScreen(
                 label = "net_flow_color",
             )
             val (safeInteraction, safeScale) = rememberPressScale(targetScale = HisabMotion.PRESS_SCALE_CARD)
-            val heroRevealOffsetPx = with(LocalDensity.current) { 20.dp.toPx() }
-
             PremiumCard(
                 contentPadding = 20.dp,
                 cornerRadius = mode.heroRadius,
                 modifier = Modifier
-                    .graphicsLayer {
-                        alpha = heroReveal.value
-                        translationY = (1f - heroReveal.value) * heroRevealOffsetPx
-                    }
-                    .velocityTilt()
                     .testTag("home_hero_card"),
             ) {
                 val todayDateLabel = remember(state.clockNowMillis, isBn, state.timeZoneId) {
@@ -1251,7 +1220,6 @@ fun HomeDashboardScreen(
                                         .width(if (isProMode) 148.dp else 160.dp)
                                         .animateItem()
                                         .scale(accScale * selectedLiftScale)
-                                        .velocityTilt(maxDegrees = 3.2f)
                                         .testTag("home_account_card_${acc.id}"),
                                 ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
@@ -1615,7 +1583,6 @@ fun HomeDashboardScreen(
                 HisabStaggeredReveal(index = 5) {
                     PremiumCard(
                         contentPadding = 0.dp,
-                        modifier = Modifier.animateContentSize(HisabMotion.intSizeTween(reduced)),
                     ) {
                         recent.forEachIndexed { idx, tx ->
                             TransactionItem(
@@ -1961,7 +1928,6 @@ private fun HomeDuesCard(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .velocityTilt(maxDegrees = 3.5f)
             .testTag("home_dues_card"),
     ) {
         Row(
@@ -2387,30 +2353,9 @@ private fun BreakdownRow(label: String, value: String) {
 
 @Composable
 private fun OverduePulseDot(color: Color, reduced: Boolean) {
-    val pulseState = if (reduced) {
-        null
-    } else {
-        val inf = rememberInfiniteTransition(label = "dues_overdue_pulse")
-        inf.animateFloat(
-            initialValue = 0.45f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "dues_dot_alpha",
-        )
-    }
     Box(
         modifier = Modifier
             .size(6.dp)
-            .graphicsLayer {
-                val p = pulseState?.value ?: 1f
-                alpha = p
-                val s = 0.85f + 0.28f * p
-                scaleX = s
-                scaleY = s
-            }
             .clip(CircleShape)
             .background(color),
     )
